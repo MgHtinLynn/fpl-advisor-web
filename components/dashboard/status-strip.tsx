@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { useNextDeadline } from "@/lib/use-next-deadline";
 import { cn } from "@/lib/utils";
 import { money, STATUS } from "./sample";
 
@@ -23,13 +24,16 @@ export function StatusStrip({
     </dd>
   ) : null;
 
+  // Live from Supabase once loaded; the sample values until then, without a client, or on error.
+  const next = useNextDeadline() ?? STATUS;
+
   return (
     <section aria-label="Gameweek status">
       <dl className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
         <div className="flex flex-col gap-1 rounded-xl bg-ink px-4.5 py-4 text-white">
-          <dt className="text-xs tracking-label text-on-ink-muted uppercase">Gameweek {STATUS.gw} deadline</dt>
-          <dd className="text-xl font-semibold">{STATUS.deadline}</dd>
-          <dd className="text-meta text-on-ink-muted">Thailand time · {STATUS.left}</dd>
+          <dt className="text-xs tracking-label text-on-ink-muted uppercase">Gameweek {next.gw} deadline</dt>
+          <dd className="text-xl font-semibold">{next.deadline}</dd>
+          <dd className="text-meta text-on-ink-muted">Thailand time · {next.left}</dd>
         </div>
         <div className={TILE}>
           <dt className={LABEL}>Bank</dt>

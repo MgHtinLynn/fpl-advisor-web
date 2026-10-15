@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FreshnessPill } from "./freshness-pill";
 import { LogoMark } from "./logo";
 
 const NAV = [
@@ -8,20 +9,9 @@ const NAV = [
 
 type Props = {
   current: (typeof NAV)[number]["key"];
-  /** e.g. "collector ran 14 min ago" — phase 1 passes sample text; phase 2 computes it in the browser. */
-  freshness?: string;
   /** Data-mode chip: "Sample data" in phase 1, "Replay · GW8 as of Tue" in Replay mode; absent for live data. */
   replayLabel?: string;
 };
-
-function ClockIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <polyline points="12 7 12 12 15 14" />
-    </svg>
-  );
-}
 
 function LockIcon() {
   return (
@@ -32,7 +22,7 @@ function LockIcon() {
   );
 }
 
-export function AppHeader({ current, freshness, replayLabel }: Props) {
+export function AppHeader({ current, replayLabel }: Props) {
   return (
     <header className="border-b bg-card">
       <div className="mx-auto flex max-w-app flex-wrap items-center gap-x-7 gap-y-4 px-6 py-3.5">
@@ -64,12 +54,7 @@ export function AppHeader({ current, freshness, replayLabel }: Props) {
         </nav>
         <div className="flex-auto" />
         <div className="flex flex-wrap items-center gap-2.5 text-meta text-ink-3">
-          {freshness ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5">
-              <ClockIcon />
-              {freshness}
-            </span>
-          ) : null}
+          <FreshnessPill />
           <span className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5">
             <LockIcon />
             Your data is saved on this device only

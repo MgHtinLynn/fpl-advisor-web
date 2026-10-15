@@ -64,7 +64,7 @@ export const surname = (name: string) => name.split(" ").at(-1) ?? name;
 export const STATUS = {
   gw: 8,
   deadline: "Sat 17 Oct · 17:30",
-  left: "1 day 2 h left",
+  left: "1d 2h left",
   bank: 2.6,
   freeTransfers: 2,
   chips: ["Wildcard", "Bench Boost", "Triple Captain", "Free Hit"],

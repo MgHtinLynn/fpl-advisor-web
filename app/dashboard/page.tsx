@@ -9,7 +9,7 @@ export default function DashboardPage() {
   return (
     <>
       {/* ponytail: "Sample data" chip while phase 1 shows sample data; phase 3 removes it (PLAN §9). */}
-      <AppHeader current="dashboard" freshness="collector ran 14 min ago" replayLabel="Sample data" />
+      <AppHeader current="dashboard" replayLabel="Sample data" />
       <main className="mx-auto flex max-w-app flex-col gap-5 p-6">
         <h1 className="sr-only">Dashboard</h1>
         <Dashboard />
