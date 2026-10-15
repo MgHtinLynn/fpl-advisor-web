@@ -10,16 +10,17 @@ export type StoreKey =
   | "feedback"
   | "goal"
   | "chat"
-  | "lastSeen";
+  | "aiConnection";
 
 export const store = {
   // async: idb-keyval can throw synchronously when storage is blocked; this makes it a rejection.
   get: async <T>(key: StoreKey) => get<T>(key),
   set: async (key: StoreKey, value: unknown) => set(key, value),
   del: async (key: StoreKey) => del(key),
-  /** Everything on this device, for "Export as JSON". */
+  /** Everything on this device, for "Export as JSON", except the user's AI key (PLAN §2 key safety) and the team id
+   *  (classmates send their exports in, PLAN §7.5, and a team id leads to the manager's name on FPL). */
   async exportJson() {
-    const all = Object.fromEntries(await entries());
+    const all = Object.fromEntries((await entries()).filter(([k]) => k !== "aiConnection" && k !== "teamId"));
     return JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), data: all }, null, 2);
   },
   /** "Delete all". */

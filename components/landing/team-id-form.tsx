@@ -30,6 +30,11 @@ export function TeamIdForm() {
       return;
     }
     try {
+      // Suggestions, decisions, pending moves and chat belong to the saved team, so a different team starts clean.
+      const prev = await store.get<string>("teamId");
+      if (prev && prev !== id) {
+        await Promise.all((["pending", "suggestions", "feedback", "chat"] as const).map((k) => store.del(k)));
+      }
       await store.set("teamId", id);
     } catch {
       setBlocked(true);
@@ -52,7 +57,7 @@ export function TeamIdForm() {
             setInvalid(false);
           }}
           aria-invalid={invalid}
-          aria-describedby={invalid ? "team-id-help team-id-error" : "team-id-help"}
+          aria-describedby={["team-id-help", returning && "team-id-replace", invalid && "team-id-error"].filter(Boolean).join(" ")}
           className="min-h-12 grow basis-62.5 rounded-lg px-3.5 font-mono text-base"
         />
         <Button type="submit" size="lg" className="rounded-lg">
@@ -74,12 +79,17 @@ export function TeamIdForm() {
         </p>
       ) : null}
       {returning ? (
-        <Link
-          href="/dashboard"
-          className="inline-flex min-h-11 items-center self-start text-sm font-semibold underline underline-offset-2"
-        >
-          Continue to your dashboard
-        </Link>
+        <>
+          <p id="team-id-replace" className="text-meta text-muted-foreground">
+            A different team ID replaces the suggestions, decisions and pending moves saved in this browser.
+          </p>
+          <Link
+            href="/dashboard"
+            className="inline-flex min-h-11 items-center self-start text-sm font-semibold underline underline-offset-2"
+          >
+            Continue to your dashboard
+          </Link>
+        </>
       ) : null}
     </form>
   );

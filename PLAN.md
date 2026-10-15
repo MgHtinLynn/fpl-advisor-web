@@ -25,7 +25,7 @@ Public game data comes from the Supabase project that the Go collector fills eve
 ```
  browser ──(publishable key, read-only)──► Supabase: collector_runs, gameweeks, changes, player_gw_stats, players
     │
-    ├─ IndexedDB (idb-keyval): teamId, pending, suggestions[], feedback, goal, chat, lastSeen, aiConnection
+    ├─ IndexedDB (idb-keyval): teamId, pending, suggestions[], feedback, goal, chat, aiConnection
     │
     ├─ POST (team ID in body only) ─► Next.js route handlers (no LLM key, no prompts)
     │       /api/manager/state ─► FPL public manager endpoints (no CORS, so server side; nothing stored)
@@ -217,13 +217,12 @@ fpl-advisor-web/
 **`/dashboard`:** a prerendered shell plus a client `Dashboard`.
 - **No team ID:** redirect to `/`.
 - **On load:**
-  1. Read IndexedDB (`teamId`, `pending`, `suggestions`, `feedback`, `goal`, `lastSeen`). Drop pending moves whose gameweek deadline has passed.
+  1. Read IndexedDB (`teamId`, `pending`, `suggestions`, `feedback`, `goal`). Drop pending moves whose gameweek deadline has passed.
   2. `POST /api/manager/state` with `pending`.
-  3. If `suggestions` has no entry for the next gameweek, `POST /api/suggest` with `trigger: "initial"`. Otherwise show the stored one, with **no LLM call**.
-  4. Read `changes` where `player_id` is a player in the stored suggestion or the pending moves, and `collected_at > lastSeen` (default: the suggestion's `createdAt`).
+  3. If `suggestions` has no entry for the next gameweek, `POST /api/suggest` with `trigger: "initial"`. Otherwise show the stored one, with **no LLM call** (unless it fell back to rules while a key is connected: then it is ranked again).
+  4. Read `changes` where `player_id` is a player in the stored suggestion or the pending moves, and `collected_at >` the suggestion's `createdAt` (the collector run its data came from).
      - If any row exists, `POST /api/suggest` with `trigger: "reconsideration"`.
      - **Append** the new version, keeping the old one for History and the Tuesday-vs-deadline check.
-     - Set `lastSeen` to the newest `collected_at`.
   5. Adding or undoing a pending move re-runs suggest with `trigger: "pending"`.
 - **Top of page:**
   - `FreshnessPill`: "collector ran 14 min ago", computed in the browser; it turns amber after 2 hours.
@@ -416,3 +415,15 @@ Smaller risks:
 - **Web repo:** `lib/database.types.ts`, `lib/supabase.ts`, the live freshness pill, the next-deadline tile (Asia/Bangkok), and `lib/kg.ts` with 9 Vitest tests. tsc, eslint and the build are clean, and every page is static.
 - **Waiting on the Supabase publishable key in `.env`:** until it's there, the pill hides and the deadline tile shows sample values.
 - **Commits:** nothing is committed in either repo.
+
+**Phase 3 + Gemini ranking status (16 Oct):**
+- **Routes, tested live with FPL's public team 1:** `/api/manager/state` (about 1.7 s; legal 15-player squad with real selling prices, free transfers, chips and fixtures) and `/api/suggest` (69 ms; 16 transfer cards, 5 captain cards, 1 chip card, every cited fact present).
+- **Dashboard:** runs on real data (deadline, bank, free transfers, value, chips, live freshness pill, squad table, cards). Your browser stores the suggestions, feedback and pending moves. 73 tests pass.
+- **Gemini:** checked live with your key. `gemini-3.5-flash` ranked a real squad in about 9.5 s and passed every ID and fact check; `npm run test:gemini` repeats it.
+  - "Test and save" now saves the first preferred model that answers, because `gemini-2.5-flash` is retired for new keys.
+  - An overloaded model retries once on `gemini-3.1-flash-lite`.
+- **Ranking fixes (were known weaknesses):**
+  - FPL's `ep_next` is close to recent form, so it overrated players with few minutes (Henderson: 10.0 from 180 minutes). It is now shrunk down toward the position average (median `ep_next` of available regulars, 360+ minutes) with weight K = 270 minutes, never raised, and card confidence drops to 0.6× at 0 minutes. A "Sample size" evidence line shows the shrunk value. Needs `players.minutes` (migration 0003).
+  - The top 3 transfer cards now sell 3 different players (rule-only order, and the Gemini check rejects a repeated sell when that is achievable).
+  - Bench Boost confidence uses the bench player with the fewest minutes, usually the backup goalkeeper, so it is mostly Low. Tune from the replay.
+

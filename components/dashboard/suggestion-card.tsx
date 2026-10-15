@@ -4,30 +4,32 @@ import { Button } from "@/components/ui/button";
 import { ConfidenceMeter } from "./confidence-meter";
 import { EvidenceList } from "./evidence-list";
 import { WhyRating } from "./why-rating";
-import { money, type Decision, type Option, type SuggestionBase, type TransferSuggestion } from "./sample";
+import type { Decision, Option, SuggestionBase, TransferSuggestion } from "@/lib/contracts";
+import { money } from "@/lib/dashboard/suggestions";
 
-export type CardControls = {
-  open: boolean;
-  decision?: Decision;
-  rating?: number;
-  made: boolean;
-  toggle: () => void;
-  decide: (d: Decision) => void;
-  rate: (n: number) => void;
-  ask: () => void;
-  markMade: () => void;
+/** What a card shows about your answer to it. */
+export type CardView = { open: boolean; decision?: Decision; rating?: number; made: boolean };
+/** Direct props, not inside `ctl`: the React Compiler treats functions in a prop object as callable during render. */
+export type CardHandlers = {
+  onToggle: (card: SuggestionBase) => void;
+  onDecide: (card: SuggestionBase, d: Decision) => void;
+  onRate: (card: SuggestionBase, n: number) => void;
+  onAsk: (card: SuggestionBase) => void;
+  onMarkMade: (card: SuggestionBase) => void;
 };
+export type CardProps<C extends SuggestionBase> = { card: C; ctl: CardView } & CardHandlers;
 
 /** The card shell shared by transfer, captain and chip suggestions; the body comes in as children. */
 export function SuggestionCard({
   card,
   ctl,
   children,
-}: {
-  card: SuggestionBase;
-  ctl: CardControls;
-  children: ReactNode;
-}) {
+  onToggle,
+  onDecide,
+  onRate,
+  onAsk,
+  onMarkMade,
+}: CardProps<SuggestionBase> & { children: ReactNode }) {
   const statusRef = useRef<HTMLParagraphElement>(null);
   const whyId = `why-${card.id}`;
   const status =
@@ -63,19 +65,20 @@ export function SuggestionCard({
 
       <div id={whyId} hidden={!ctl.open} className="flex flex-col gap-2.5 border-t border-divider pt-3.5">
         <p className="text-meta font-semibold tracking-label text-muted-foreground uppercase">Why this suggestion</p>
+        {card.why ? <p className="text-sm leading-normal">{card.why}</p> : null}
         <EvidenceList items={card.evidence} />
-        <WhyRating name={`rating-${card.id}`} value={ctl.rating} onChange={ctl.rate} />
+        <WhyRating name={`rating-${card.id}`} value={ctl.rating} onChange={(n) => onRate(card, n)} />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" aria-expanded={ctl.open} aria-controls={whyId} onClick={ctl.toggle}>
+        <Button variant="outline" aria-expanded={ctl.open} aria-controls={whyId} onClick={() => onToggle(card)}>
           {ctl.open ? "Hide reasons" : "Why?"}
         </Button>
-        <Button onClick={() => ctl.decide("accepted")}>Accept</Button>
-        <Button variant="outline" onClick={() => ctl.decide("rejected")}>
+        <Button onClick={() => onDecide(card, "accepted")}>Accept</Button>
+        <Button variant="outline" onClick={() => onDecide(card, "rejected")}>
           Reject
         </Button>
-        <Button variant="ghost-info" onClick={ctl.ask}>
+        <Button variant="ghost-info" onClick={() => onAsk(card)}>
           Ask about this
         </Button>
         <div className="flex-auto" />
@@ -86,7 +89,7 @@ export function SuggestionCard({
           <Button
             variant="outline"
             onClick={() => {
-              ctl.markMade();
+              onMarkMade(card);
               statusRef.current?.focus();
             }}
           >

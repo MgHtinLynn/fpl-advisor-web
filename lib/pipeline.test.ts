@@ -1,0 +1,102 @@
+// The seam between the parts: /api/manager/state's output, posted back as JSON to /api/suggest, ranked by rules
+// and stored by the dashboard. Real KG snapshot of 15 Oct 2026 (GW7 next), a legal 15-player GW1 squad.
+import { describe, expect, it } from "vitest";
+import type { PendingMove } from "./contracts";
+import { buildManagerState } from "./advisor/state";
+import { suggest } from "./advisor/suggest";
+import { rechecksFromChanges, toSuggestion, withRechecks } from "./dashboard/suggestions";
+import type { FplHistory, FplPicks } from "./fpl";
+import snapshot from "./fixtures/kg-snapshot.json";
+import { buildKg } from "./kg";
+import { ruleOnly } from "./llm/rank";
+import { suggestRequestSchema } from "./schemas/suggest";
+
+const kg = buildKg({ ...snapshot, newsFacts: [] });
+// [id, element_type]; slots 1–11 start, 12–15 bench. At most 2 per club.
+const SQUAD: [number, number][] = [
+  [1, 1], [8, 2], [32, 2], [356, 2], [40, 3], [68, 3], [368, 3], [426, 3], [411, 4], [165, 4], [79, 4],
+  [226, 1], [115, 2], [229, 2], [124, 3],
+];
+const picks: FplPicks = {
+  active_chip: null,
+  entry_history: { event: 6, bank: 5 },
+  picks: SQUAD.map(([element, element_type], i) => ({
+    element,
+    element_type,
+    position: i + 1,
+    is_captain: element === 411,
+    is_vice_captain: element === 426,
+  })),
+};
+const history = (chips: FplHistory["chips"]): FplHistory => ({
+  current: [1, 2, 3, 4, 5, 6].map((event) => ({
+    event,
+    points: 50,
+    overall_rank: 1000,
+    bank: 5,
+    event_transfers: 0,
+    event_transfers_cost: 0,
+  })),
+  chips,
+});
+// Cash (£4.4m) → Hall (£5.3m) with £0.5m in the bank: Hall's price has risen since, so the overlaid bank is −£0.4m.
+const pending: PendingMove[] = [{ label: "Cash → Hall", out: "Cash", in: "Hall", outId: 32, inId: 449, gw: 7 }];
+
+function run(chips: FplHistory["chips"], moves = pending) {
+  const state = buildManagerState(
+    kg,
+    { history: history(chips), transfers: [], picks: new Map([1, 2, 3, 4, 5, 6].map((gw) => [gw, picks])) },
+    moves,
+  );
+  const body = suggestRequestSchema.parse(JSON.parse(JSON.stringify({ state, feedback: [], trigger: "initial" })));
+  const resp = suggest(kg, body.state, "2026-10-16T00:00:00Z");
+  return { state, resp, stored: toSuggestion(resp, ruleOnly(resp), "initial", moves) };
+}
+
+describe("state → suggest → rule-only → stored suggestion", () => {
+  it("survives the JSON round trip and the suggest schema, negative bank included", () => {
+    const { state } = run([]);
+    expect(state.pendingApplied).toBe(1);
+    expect(state.bank).toBeCloseTo(-0.4);
+    expect(state.squad).toHaveLength(15);
+  });
+
+  it("accepts a negative ep_next (Cash, kept when nothing is pending)", () => {
+    const { state } = run([], []);
+    expect(state.squad.find((p) => p.id === 32)?.epNext).toBeLessThan(0);
+  });
+
+  it("only suggests legal transfers: 15 players, same position, ≤ 3 per club, within budget", () => {
+    const { state, resp } = run([]);
+    const club = (id: number) => kg.players.get(id)!.team_id;
+    for (const t of resp.cards.transfers) {
+      if (t.type !== "transfer") continue;
+      const { outId, inId } = t.move!;
+      const after = state.squad.map((p) => (p.id === outId ? inId! : p.id));
+      expect(new Set(after).size).toBe(15);
+      expect(kg.players.get(inId!)!.position).toBe(kg.players.get(outId!)!.position);
+      for (const id of after) expect(after.filter((x) => club(x) === club(id)).length).toBeLessThanOrEqual(3);
+      expect(t.bankAfter).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("cites only known facts and stores a rule-only suggestion for the advice gameweek", () => {
+    const { resp, stored } = run([]);
+    const facts = new Set(resp.facts.map((f) => f.id));
+    const cards = [...resp.cards.transfers, ...resp.cards.captains, ...resp.cards.chips];
+    for (const e of cards.flatMap((c) => c.evidence)) if (e.factId) expect(facts).toContain(e.factId);
+    expect(stored).toMatchObject({ gw: 7, mode: "rule-only", llmCheckFailed: false });
+    expect(stored.transfers.map((t) => t.rank)).toEqual([1, 2, 3]);
+    expect(stored.chip?.id).toMatch(/^chip:/);
+    expect(stored.playerIds).toEqual(expect.arrayContaining([32, 449]));
+  });
+
+  it("works with no chip left in the half (chip card null, re-check notes still apply)", () => {
+    const allPlayed = (["wildcard", "freehit", "bboost", "3xc"] as const).map((name, i) => ({ name, event: i + 2 }));
+    const { resp, stored } = run(allPlayed);
+    expect(resp.cards.chips).toEqual([]);
+    expect(stored.chip).toBeNull();
+    const change = { player_id: 411, collected_at: "2026-10-16T08:00:00Z", field: "news", old_value: null, new_value: "Knock" };
+    expect(withRechecks(stored, rechecksFromChanges([change], new Map([[411, "Haaland"]]))).captain.recheck).toBeTruthy();
+  });
+});

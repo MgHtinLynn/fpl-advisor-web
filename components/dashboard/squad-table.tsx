@@ -1,7 +1,8 @@
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { FixtureStrip } from "./fixture-strip";
-import { fixtures, GWS, money, type Availability, type Player, type Pos } from "./sample";
+import type { Availability, Player, Pos, SquadPlayer } from "@/lib/contracts";
+import { money } from "@/lib/dashboard/suggestions";
 
 const GROUPS: [Pos, string][] = [
   ["GK", "Goalkeepers"],
@@ -26,7 +27,7 @@ function AvailabilityBadge({ player }: { player: Player }) {
   );
 }
 
-export function SquadTable({ players }: { players: Player[] }) {
+export function SquadTable({ players, gws }: { players: SquadPlayer[]; gws: number[] }) {
   return (
     <div tabIndex={0} role="region" aria-label="Squad table" className="overflow-x-auto rounded-xl border bg-card">
       <table className="w-full min-w-170">
@@ -49,7 +50,7 @@ export function SquadTable({ players }: { players: Player[] }) {
             </th>
           </tr>
           <tr className="border-b border-divider">
-            {GWS.map((gw) => (
+            {gws.map((gw) => (
               <th key={gw} scope="col" className="px-0.5 pt-1 pb-2 text-center font-mono tracking-normal normal-case last:pr-4.5">
                 GW{gw}
               </th>
@@ -70,7 +71,7 @@ export function SquadTable({ players }: { players: Player[] }) {
             {players
               .filter((p) => p.pos === pos)
               .map((p) => (
-                <tr key={p.name} className="border-b border-divider-row">
+                <tr key={p.id} className="border-b border-divider-row">
                   <th scope="row" className="py-2.5 pr-1.5 pl-4.5 text-left font-normal">
                     <span className="block text-row font-semibold">
                       {p.name}
@@ -94,7 +95,7 @@ export function SquadTable({ players }: { players: Player[] }) {
                   <td className="px-1.5">
                     <AvailabilityBadge player={p} />
                   </td>
-                  <FixtureStrip slots={fixtures(p.club)} />
+                  <FixtureStrip slots={p.fixtures} gws={gws} />
                 </tr>
               ))}
           </tbody>

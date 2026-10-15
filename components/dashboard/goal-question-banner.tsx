@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
-import type { Goal } from "./sample";
+import type { Goal } from "@/lib/contracts";
 
 const SAVED: Record<Goal, string> = { rank: "protect my overall rank", rival: "chase a league rival" };
 

@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { AddMoveForm } from "./add-move-form";
-import type { PendingMove, Player } from "./sample";
+import type { PendingMove, SquadPlayer } from "@/lib/contracts";
 
 export function PendingMovesBar({
   pending,
@@ -10,9 +10,9 @@ export function PendingMovesBar({
   onAdd,
 }: {
   pending: PendingMove[];
-  squad: Player[];
+  squad: SquadPlayer[];
   onUndo: (label: string) => void;
-  onAdd: (out: Player, inn: Player) => void;
+  onAdd: (move: PendingMove) => void;
 }) {
   const statusRef = useRef<HTMLParagraphElement>(null);
   const n = pending.length;

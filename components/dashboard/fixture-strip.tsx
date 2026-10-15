@@ -1,4 +1,4 @@
-import { GWS, type Fdr, type Fixture } from "./sample";
+import type { Fdr, Fixture } from "@/lib/contracts";
 
 export const FDR: Record<Fdr, string> = {
   1: "bg-fdr-1 text-fdr-1-fg",
@@ -19,15 +19,15 @@ function Cell({ f, small }: { f: Fixture; small?: boolean }) {
 }
 
 /** Five <td>s, one per gameweek: difficulty colour plus digit, a dashed blank (—) or a stacked double (2×). */
-export function FixtureStrip({ slots }: { slots: Fixture[][] }) {
+export function FixtureStrip({ slots, gws }: { slots: Fixture[][]; gws: number[] }) {
   return slots.map((slot, i) => (
-    <td key={GWS[i]} className="px-0.5 py-2.5 font-mono text-xs font-medium last:pr-4.5">
+    <td key={gws[i]} className="px-0.5 py-2.5 font-mono text-xs font-medium last:pr-4.5">
       {slot.length === 0 ? (
         <>
           <span aria-hidden="true" className="block rounded-sm border border-dashed border-border-control py-1 text-center text-muted-foreground">
             —
           </span>
-          <span className="sr-only">GW{GWS[i]}: no match</span>
+          <span className="sr-only">GW{gws[i]}: no match</span>
         </>
       ) : slot.length === 1 ? (
         <>
@@ -40,12 +40,12 @@ export function FixtureStrip({ slots }: { slots: Fixture[][] }) {
             2×
           </span>
           <div className="flex grow flex-col gap-0.5">
-            {slot.map((f) => (
-              <Cell key={f.opp} f={f} small />
+            {slot.map((f, j) => (
+              <Cell key={j} f={f} small />
             ))}
           </div>
           <span className="sr-only">
-            GW{GWS[i]}: two matches. {slot.map(describe).join("; ")}
+            GW{gws[i]}: two matches. {slot.map(describe).join("; ")}
           </span>
         </div>
       )}

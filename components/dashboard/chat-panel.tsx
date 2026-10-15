@@ -3,32 +3,24 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CHOICES, type Message } from "./sample";
+import type { Message } from "@/lib/contracts";
 
-type Choice = (typeof CHOICES.players)[number];
-
+// ponytail: placeholder until phase 4 (lib/llm/chat.ts); the "Which Bruno do you mean?" choices box returns with it.
 export function ChatPanel({
   messages,
-  showChoices,
   draft,
   inputRef,
   onDraft,
   onSend,
-  onChoose,
 }: {
   messages: Message[];
-  showChoices: boolean;
   draft: string;
   inputRef: Ref<HTMLInputElement>;
   onDraft: (text: string) => void;
   onSend: () => void;
-  onChoose: (c: Choice) => void;
 }) {
   return (
-    <aside
-      aria-labelledby="chat-h"
-      className="flex max-w-full min-w-0 grow basis-90 flex-col rounded-xl border bg-card"
-    >
+    <aside aria-labelledby="chat-h" className="flex flex-col rounded-xl border bg-card">
       <div className="flex flex-col gap-1 border-b border-divider px-4.5 py-4">
         <h2 id="chat-h" className="text-lg font-bold">
           Ask the advisor
@@ -66,20 +58,6 @@ export function ChatPanel({
             ),
           )}
         </div>
-
-        {showChoices ? (
-          <div className="flex flex-col gap-2.5 rounded-xl border border-info-border bg-info-surface px-3.5 py-3">
-            <p className="text-xs font-semibold tracking-label text-info-fg uppercase">The advisor needs your input</p>
-            <p className="text-sm leading-normal">{CHOICES.question}</p>
-            <div className="flex flex-wrap gap-2">
-              {CHOICES.players.map((c) => (
-                <Button key={c.label} variant="info-outline" className="px-3.5" onClick={() => onChoose(c)}>
-                  {c.label}
-                </Button>
-              ))}
-            </div>
-          </div>
-        ) : null}
       </div>
 
       <form

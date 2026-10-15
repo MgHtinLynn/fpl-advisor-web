@@ -1,4 +1,4 @@
-// Hand-written to match fpl-advisor/supabase/migrations 0001 + 0002 (supabase-js shape).
+// Hand-written to match fpl-advisor/supabase/migrations 0001–0003 (supabase-js shape).
 // ponytail: hand-written, swap for `supabase gen types typescript` output once the CLI is linked.
 // Rows must stay `type` aliases: supabase-js needs them to extend Record<string, unknown>.
 
@@ -51,6 +51,8 @@ export type Database = {
           transfers_in_event: number | null;
           transfers_out_event: number | null;
           cost_change_start: number | null;
+          /** season minutes played */
+          minutes: number | null;
         },
         [
           {

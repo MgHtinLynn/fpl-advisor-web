@@ -1,0 +1,369 @@
+// Rule-only body of POST /api/suggest (ARCHITECTURE §3.5 steps 2 and 4): candidates become the
+// dashboard's cards, plus every fact a card cites. Pure and LLM-free. The posted state carries no
+// manager identifier and nothing here adds one.
+import type {
+  CaptainSuggestion,
+  ChipName,
+  ChipSuggestion,
+  Evidence,
+  Fact,
+  Fixture,
+  Pos,
+  SuggestResponse,
+  TransferSuggestion,
+} from "../contracts";
+import { availability, type Kg } from "../kg";
+import {
+  avail,
+  captains,
+  chips,
+  context,
+  REGULAR,
+  shrunkEp,
+  slotsOf,
+  transfers,
+  type AdvisorPlayer,
+  type AdvisorState,
+} from "./candidates";
+import { CHIP_RULES } from "./chips";
+import { confidence, scoreMargin } from "./confidence";
+
+type Shown = Pick<AdvisorPlayer, "id" | "name" | "club" | "pos" | "price" | "epNext" | "minutes" | "chance" | "status" | "statusLabel">;
+
+const POS_NAME: Record<Pos, string> = { GK: "Goalkeeper", DEF: "Defender", MID: "Midfielder", FWD: "Forward" };
+const CHIP_NAME: Record<ChipName, string> = {
+  wildcard: "Wildcard",
+  freehit: "Free Hit",
+  bboost: "Bench Boost",
+  "3xc": "Triple Captain",
+};
+const CHIP_SRC: Record<ChipName, string> = { wildcard: "Squad", freehit: "Blanks", bboost: "Bench", "3xc": "Captain" };
+const RULES = {
+  "rule:sell-on":
+    "Selling price is the purchase price plus half of any rise, rounded down to £0.1m; a fall is passed on in full.",
+  "rule:three-per-club": "A squad may hold at most 3 players from one club.",
+  "rule:hit": "Each transfer beyond the free transfers costs 4 points. An unused free transfer carries over, up to 5.",
+  "rule:chip-window":
+    "Each chip can be played once per half: Gameweeks 1–19 (Wildcard and Free Hit from Gameweek 2) and 20–38. A first-half chip not played by the Gameweek 19 deadline is lost.",
+};
+const EST_META =
+  "FPL ep_next, shrunk toward the position average for players with few minutes, × fixture difficulty × chance of playing (our estimate)";
+const FX_META = "Knowledge graph · player → team → fixtures";
+
+const money = (n: number) => `£${n.toFixed(1)}m`;
+const signed = (n: number) => `${n >= 0 ? "+" : ""}${n.toFixed(1)}`;
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const fmtSlot = (slot: Fixture[] = []) =>
+  slot.length ? slot.map((f) => `${f.opp} (${f.home ? "H" : "A"}) ${f.fdr}`).join(" + ") : "no match";
+const fmtSlots = (slots: Fixture[][], n: number) => slots.slice(0, n).map(fmtSlot).join(" · ") || "no fixtures";
+const blanks = (slots: Fixture[][], n: number) => slots.slice(0, n).filter((s) => s.length === 0).length;
+const statusText = (p: Shown) =>
+  p.status === "out" ? (p.statusLabel ?? "out") : p.chance == null ? "available" : `${p.chance}% chance of playing`;
+const ev = (src: string, text: string, meta: string, factId?: string): Evidence =>
+  factId ? { src, text, meta, factId } : { src, text, meta };
+const top2 = (scores: number[]) => {
+  const s = [...scores].sort((a, b) => b - a);
+  return [s[0] ?? 0, s[1] ?? 0] as const;
+};
+const byScore = (a: { score?: number }, b: { score?: number }) => (b.score ?? 0) - (a.score ?? 0);
+
+export function suggest(kg: Kg, state: AdvisorState, createdAt: string): SuggestResponse {
+  const ctx = context(kg, state);
+  const { gw, freeTransfers: ft } = state;
+
+  // Facts are registered as cards cite them, so `facts` holds exactly what the cards (and the LLM) may cite.
+  const facts = new Map<string, Fact>();
+  const add = (id: string, src: string, text: string, meta: string) => {
+    if (!facts.has(id)) facts.set(id, { id, src, text, meta });
+    return id;
+  };
+  const rule = (id: keyof typeof RULES) => add(id, "FPL rules", RULES[id], "Game rules · bootstrap-static, checked 16 Oct 2026");
+  const player = (p: Shown) =>
+    add(
+      `pl:${p.id}`,
+      "FPL",
+      `${p.name} (${p.club}, ${POS_NAME[p.pos]}): ${statusText(p)}; ${p.minutes == null ? "" : `${p.minutes} minutes played; `}expected points next gameweek ${p.epNext.toFixed(1)} (FPL); price ${money(p.price)}.`,
+      "FPL player data · hourly collector",
+    );
+  const news = (p: Shown) => {
+    const nf = availability(kg, p.id)?.newsFact;
+    if (!nf) return [];
+    const text = `${p.name}: “${nf.source_text}”`;
+    const meta = `${nf.method === "rule" ? `Rule extractor · ${nf.kind}` : "Not parsed by the rules"}${nf.expected_return ? ` · expected back ${nf.expected_return}` : ""}`;
+    return [ev("News", text, meta, add(nf.fact, "News", text, meta))];
+  };
+  // FPL's ep_next for a player with few minutes rests on a small sample; say what the estimate used instead (only when it was lowered).
+  const sample = (p: Shown) => {
+    const prior = ctx.prior[p.pos];
+    const ep = shrunkEp(p.epNext, p.minutes, prior);
+    if (p.minutes == null || p.minutes >= REGULAR || ep >= p.epNext) return [];
+    const text = `${p.name} has played only ${plural(p.minutes, "minute")}, so FPL's ${p.epNext.toFixed(1)} is treated as about ${ep.toFixed(1)} (position average ${prior.toFixed(1)}).`;
+    return [ev("Sample size", text, `Position average = median ep_next of available ${POS_NAME[p.pos].toLowerCase()}s with ${REGULAR}+ minutes`, player(p))];
+  };
+  const fixture = (teamId: number, factId: string | undefined) => {
+    const f = factId ? kg.fixturesByTeam.get(teamId)?.find((x) => `fx:${x.id}` === factId) : undefined;
+    if (!f || !factId) return undefined;
+    const home = kg.teams.get(f.home_id ?? 0)?.short_name ?? "?";
+    const away = kg.teams.get(f.away_id ?? 0)?.short_name ?? "?";
+    return add(
+      factId,
+      "Fixtures",
+      `Gameweek ${f.gw}: ${home} v ${away}.`,
+      `Difficulty ${f.home_difficulty} for ${home}, ${f.away_difficulty} for ${away}${f.kickoff ? ` · kickoff ${f.kickoff}` : ""}`,
+    );
+  };
+
+  // ---------- transfers + roll ----------
+  const tc = transfers(ctx);
+  const [tTop, tSecond] = top2([...tc.map((c) => c.gain), 0]); // 0 = the roll
+  const transferCards: TransferSuggestion[] = tc.map((c) => {
+    const { out } = c;
+    const buyTeam = c.buy.team_id ?? 0;
+    // Eligible buys are never out; statusText reads their chance.
+    const buy: Shown = {
+      id: c.buy.id,
+      name: c.buy.web_name ?? `#${c.buy.id}`,
+      club: kg.teams.get(buyTeam)?.short_name ?? "?",
+      pos: out.pos,
+      price: (c.buy.now_cost ?? 0) / 10,
+      epNext: c.buy.ep_next ?? 0,
+      minutes: c.buy.minutes ?? null,
+      chance: c.buy.chance_next,
+      status: "fit",
+    };
+    const inSlots = slotsOf(ctx, buyTeam);
+    const label = `${out.name} → ${buy.name}`;
+    return {
+      id: `t:${out.id}>${buy.id}`,
+      kind: "Transfer",
+      ask: `the transfer ${label}`,
+      type: "transfer",
+      sell: { name: out.name, meta: `${out.club} · ${POS_NAME[out.pos]} · sell for ${money(out.sell)}` },
+      buy: { name: buy.name, meta: `${buy.club} · ${POS_NAME[buy.pos]} · ${money(buy.price)}` },
+      gain: signed(c.gain),
+      gainLabel: "estimated points over next 3 GWs",
+      bankAfter: c.bankAfter,
+      ftAfter: Math.min(Math.max(ft - 1, 0) + 1, 5), // next gameweek's, like the roll card
+      hit: c.hit,
+      score: round2(c.gain),
+      confidence: confidence({
+        chance: avail(false, buy.chance),
+        margin: scoreMargin(c.gain, tTop, tSecond),
+        blanks: blanks(inSlots, 3),
+        minutes: buy.minutes,
+      }),
+      move: { label, out: out.name, in: buy.name, outId: out.id, inId: buy.id, gw },
+      evidence: [
+        ev(
+          "Exp. points",
+          `${buy.name} ${c.estIn.toFixed(1)} vs ${out.name} ${c.estOut.toFixed(1)} over the next 3 GWs${c.hit ? ", minus a 4-point hit" : ""}.`,
+          EST_META,
+          player(buy),
+        ),
+        ...sample(buy),
+        ev("Availability", `${out.name}: ${statusText(out)}.`, "FPL status", player(out)),
+        ...news(out),
+        ev(
+          "Fixtures",
+          `${buy.name} next 3: ${fmtSlots(inSlots, 3)}. ${out.name} next 3: ${fmtSlots(slotsOf(ctx, out.teamId), 3)}.`,
+          FX_META,
+          fixture(buyTeam, inSlots.slice(0, 3).flat()[0]?.factId),
+        ),
+        ev(
+          "Price",
+          out.sell === out.price
+            ? `${out.name} sells for ${money(out.sell)}.`
+            : `${out.name}: bought at ${money(out.purchase)}, now ${money(out.price)}, so you get ${money(out.sell)}.`,
+          "Selling-price rule",
+          rule("rule:sell-on"),
+        ),
+        ev(
+          "FPL rules",
+          c.hit
+            ? "You have no free transfers, so this move costs 4 points."
+            : ft === 1
+              ? "Uses your free transfer."
+              : `Uses 1 of your ${ft} free transfers.`,
+          "Game rules",
+          rule("rule:hit"),
+        ),
+        ...(c.clubAfter === 3
+          ? [ev("Club limit", `${buy.club} reaches the limit of 3 players after this move.`, "Game rules", rule("rule:three-per-club"))]
+          : []),
+      ],
+    };
+  });
+
+  const ftRoll = Math.min(ft + 1, 5);
+  const bestMove = transferCards[0];
+  transferCards.push({
+    id: "roll",
+    kind: "Save transfer",
+    ask: "saving the transfer",
+    type: "roll",
+    roll: {
+      name: "Save the transfer",
+      meta:
+        ft >= 5
+          ? "Make no change. You already hold the maximum of 5 free transfers, so one is lost."
+          : `Make no change and carry ${plural(ftRoll, "free transfer")} into Gameweek ${gw + 1}.`,
+    },
+    gain: signed(0),
+    gainLabel: "this gameweek, keeps options open",
+    bankAfter: state.bank,
+    ftAfter: ftRoll,
+    hit: 0,
+    score: 0,
+    confidence: confidence({ chance: 1, margin: scoreMargin(0, tTop, tSecond) }),
+    evidence: [
+      ev(
+        "FPL rules",
+        `You have ${plural(ft, "free transfer")}; with no transfer this week you have ${ftRoll} next gameweek (5 at most).`,
+        "Game rules",
+        rule("rule:hit"),
+      ),
+      ...(bestMove?.move
+        ? [ev("Best move", `The best transfer found, ${bestMove.move.label}, is worth ${bestMove.gain} over the next 3 GWs.`, "Rule score")]
+        : []),
+    ],
+  });
+  transferCards.sort(byScore);
+  // Rule-only shows the first 3: make them sell 3 different players (the roll sells nobody); the rest keep score order.
+  const top3: TransferSuggestion[] = [];
+  for (const c of transferCards) {
+    if (top3.length === 3) break;
+    if (!top3.some((t) => t.move?.outId != null && t.move.outId === c.move?.outId)) top3.push(c);
+  }
+  const ranked = [...top3, ...transferCards.filter((c) => !top3.includes(c))];
+  ranked.forEach((c, i) => {
+    c.rank = i + 1;
+  });
+
+  // ---------- captain ----------
+  const caps = captains(ctx);
+  const [cTop, cSecond] = top2(caps.map((c) => c.est));
+  const option = (p: AdvisorPlayer) => ({
+    name: p.name,
+    meta: `${p.club} · ${POS_NAME[p.pos]} · ${fmtSlot(slotsOf(ctx, p.teamId)[0])}`,
+  });
+  const captainCards: CaptainSuggestion[] = caps.slice(0, 5).map(({ p, est }, k) => {
+    const vice = caps[k === 0 ? 1 : 0]; // the best other starter
+    const slot = slotsOf(ctx, p.teamId)[0] ?? [];
+    return {
+      id: `c:${p.id}`,
+      kind: "Captain",
+      ask: `captaining ${p.name}`,
+      captain: option(p),
+      vice: vice ? option(vice.p) : { name: "No other starter available", meta: "" },
+      points: (2 * est).toFixed(1),
+      pointsLabel: `estimated points as captain in Gameweek ${gw} (doubled)`,
+      score: round2(est),
+      confidence: confidence({
+        chance: avail(p.status === "out", p.chance),
+        margin: scoreMargin(est, cTop, cSecond),
+        blanks: slot.length ? 0 : 1,
+        minutes: p.minutes,
+      }),
+      move: { label: `Captain: ${p.name}`, gw },
+      evidence: [
+        ev(
+          "Exp. points",
+          `${p.name} ${est.toFixed(1)}${vice ? ` vs ${vice.p.name} ${vice.est.toFixed(1)}` : ""} in Gameweek ${gw}.`,
+          EST_META,
+          player(p),
+        ),
+        ...sample(p),
+        ev(
+          "Fixtures",
+          `${p.name}: ${fmtSlot(slot)}.${slot.length > 1 ? " Two matches this gameweek." : ""}`,
+          FX_META,
+          fixture(p.teamId, slot[0]?.factId),
+        ),
+        ...(vice ? [ev("Vice", `${vice.p.name}: ${statusText(vice.p)}, the best other starter.`, "FPL status", player(vice.p))] : []),
+        ...news(p),
+      ],
+    };
+  });
+
+  // ---------- chips ----------
+  const { halfEnd, double, candidates } = chips(ctx);
+  const doubleText = double
+    ? `Next double gameweek: Gameweek ${double.gw} (${kg.teams.get(double.teamId)?.short_name ?? "?"}).`
+    : `No double gameweek is scheduled before Gameweek ${halfEnd} yet.`;
+  const note = [gw >= 16 && gw <= 19 ? "First-half chips expire at the Gameweek 19 deadline." : "", doubleText].filter(Boolean).join(" ");
+
+  const chipCards: ChipSuggestion[] = candidates.map(({ chip, play, lastChance, now, later }) => {
+    const name = CHIP_NAME[chip];
+    // Bench Boost and Triple Captain score points from the players listed; Free Hit and Wildcard list problems.
+    const scoring = chip === "bboost" || chip === "3xc";
+    const unit = (v: number) =>
+      chip === "wildcard"
+        ? `${plural(v, "player")} to fix`
+        : chip === "freehit"
+          ? `${plural(v, "starter")} without a match`
+          : `${v.toFixed(1)} points`;
+    const names = now.players.map((p) => p.name).join(", ");
+    const n = now.players.length;
+    const playText = {
+      bboost: `Your bench (${names}) would add about ${unit(now.value)} in Gameweek ${gw}.`,
+      "3xc": n ? `${names} as triple captain would add about ${unit(now.value)} in Gameweek ${gw}.` : `No starter is expected to score in Gameweek ${gw}.`,
+      freehit: n ? `${names} ${n === 1 ? "has" : "have"} no match in Gameweek ${gw}.` : `All your starters play in Gameweek ${gw}.`,
+      wildcard: n
+        ? `${names}: out, or difficulty 4–5 in 2 of the next 4 gameweeks.`
+        : "No squad player is out or facing a hard run of fixtures.",
+    }[chip];
+    const holdText = lastChance
+      ? gw === halfEnd
+        ? `Holding loses the chip: Gameweek ${gw} is the last deadline before it expires.`
+        : `Holding loses a chip: ${plural(state.chipsLeft.length, "chip")} left for ${plural(halfEnd - gw + 1, "deadline")}, and only one can be played per gameweek.`
+      : later && later.value > now.value
+        ? `Gameweek ${later.gw} looks better: ${unit(later.value)} vs ${unit(now.value)} now.`
+        : play // the alternative on a play card
+          ? later
+            ? `Later is worse: Gameweek ${later.gw}, the best of them, has ${unit(later.value)} vs ${unit(now.value)} now.`
+            : "No later gameweek of this half is in the data yet."
+          : `Not worth playing yet: ${unit(now.value)} now.`;
+    const laterValue = later?.value ?? 0;
+    const involved = scoring ? now.players : [];
+    // Triple Captain's one player, or the Bench Boost bench player with the fewest minutes.
+    const minutes = involved.flatMap((p) => (p.minutes == null ? [] : [p.minutes]));
+    const [start] = CHIP_RULES[chip].find(([, to]) => gw <= to) ?? [1];
+    return {
+      id: `chip:${chip}:${play ? "play" : "hold"}`,
+      kind: "Chip",
+      ask: `${play ? "playing" : "holding"} ${name}`,
+      hold: { name: `Hold ${name}`, meta: holdText },
+      play: { name: `Play ${name} now`, meta: playText },
+      note,
+      // Play cards first; within each group, the play-vs-hold advantage (relative, −1..1).
+      score: round2((play ? 1 : 0) + (now.value - laterValue) / Math.max(now.value, laterValue, 1)),
+      // Margin here is play vs hold in the chip's own unit: chips of different kinds don't compete.
+      confidence: confidence({
+        chance: involved.length ? involved.reduce((s, p) => s + avail(p.status === "out", p.chance), 0) / involved.length : 1,
+        margin: Math.abs(now.value - laterValue),
+        minutes: minutes.length ? Math.min(...minutes) : null,
+      }),
+      move: play ? { label: `Play ${name}`, gw } : undefined,
+      evidence: [
+        ev(CHIP_SRC[chip], playText, scoring ? EST_META : "FPL status · knowledge graph · team → fixtures", now.players[0] && player(now.players[0])),
+        ev(
+          "FPL rules",
+          `${name} can be played once in Gameweeks ${start}–${halfEnd}; ${plural(halfEnd - gw + 1, "deadline")} left, including this one.`,
+          "Game rules",
+          rule("rule:chip-window"),
+        ),
+        ev("Doubles", doubleText, "Knowledge graph · team → fixtures", double ? fixture(double.teamId, double.factId) : undefined),
+      ],
+    };
+  });
+
+  return {
+    gw,
+    createdAt,
+    facts: [...facts.values()],
+    cards: { transfers: ranked, captains: captainCards, chips: chipCards.sort(byScore) },
+    cases: [],
+    profile: null,
+  };
+}
