@@ -1,0 +1,171 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* Design tokens from the Claude Design canvas "FPL Advisor Dashboard" (PLAN §4). Light only. */
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-plex-sans), system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
+  --font-heading: var(--font-plex-sans), system-ui, sans-serif;
+  /* --radius 0.625rem → sm 6 · md 8 · lg 10 · xl 14 · 2xl 18 px */
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+:root {
+  --radius: 0.625rem;
+  --background: #f4f5f2;
+  --foreground: #15201b;
+  --card: #ffffff;
+  --card-foreground: #15201b;
+  --popover: #ffffff;
+  --popover-foreground: #15201b;
+  --primary: #1e6b45; /* the design's "accent" */
+  --primary-foreground: #ffffff;
+  --secondary: #eeede8; /* neutral chip */
+  --secondary-foreground: #3f3f3a;
+  --muted: #f7f7f4; /* sunken surface */
+  --muted-foreground: #55605a;
+  --accent: #eaf2ec; /* active nav, buy box */
+  --accent-foreground: #14532d;
+  --destructive: #9f1239;
+  --border: #daddd6;
+  --input: #848b83; /* design #A9B0A7 is 2.2:1 on white; this is 3.5:1 */
+  --ring: #1d4ed8;
+}
+
+@theme {
+  --color-ink: #15201b;
+  --color-ink-2: #3d4842;
+  --color-ink-3: #4b5650;
+  --color-on-ink-muted: #c9d2cc;
+  --color-on-ink-accent: #b9e2ca;
+  --color-primary-strong: #14532d;
+  --color-bubble-agent: #f2f4f0;
+  --color-divider: #e6e8e3;
+  --color-divider-row: #eef0ec;
+  --color-border-control: #c5cac2;
+
+  --color-info: #1d4ed8;
+  --color-info-fg: #1e3a8a;
+  --color-info-subtle: #eaf0fd;
+  --color-info-surface: #f5f8ff;
+  --color-info-border: #c7d5f7;
+
+  --color-warn: #9a3412;
+  --color-warn-text: #7c2d12;
+  --color-warn-ink: #4a1d0a;
+  --color-warn-subtle: #fff4e8;
+  --color-warn-border: #f2c9a8;
+
+  --color-danger-ink: #4c0519;
+  --color-danger-subtle: #fff1f3;
+  --color-danger-border: #f3b4c2;
+
+  --color-fdr-1: #b9e2ca;
+  --color-fdr-1-fg: #0f3d22;
+  --color-fdr-2: #e3f3ea;
+  --color-fdr-2-fg: #14532d;
+  --color-fdr-3: #eeede8;
+  --color-fdr-3-fg: #3f3f3a;
+  --color-fdr-4: #fbe3d0;
+  --color-fdr-4-fg: #7c2d12;
+  --color-fdr-5: #9a3412;
+  --color-fdr-5-fg: #ffffff;
+
+  --color-avail-fit: #e3f3ea;
+  --color-avail-fit-fg: #14532d;
+  --color-avail-75: #fef3c7;
+  --color-avail-75-fg: #78350f;
+  --color-avail-50: #fbe3d0;
+  --color-avail-50-fg: #7c2d12;
+  --color-avail-out: #7f1d1d;
+  --color-avail-out-fg: #ffffff;
+
+  --color-decision-accepted: #e3f3ea;
+  --color-decision-accepted-fg: #14532d;
+  --color-decision-rejected: #eeede8;
+  --color-decision-rejected-fg: #3f3f3a;
+  --color-decision-ignored: #ffffff;
+  --color-decision-ignored-fg: #55605a;
+
+  --color-delta-up: #14532d;
+  --color-delta-down: #9a3412;
+  --color-delta-zero: #3f3f3a;
+
+  /* off-scale sizes only; 12/14/16/18/20/24 px are Tailwind's xs/sm/base/lg/xl/2xl */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: normal;
+  --text-meta: 0.8125rem;
+  --text-meta--line-height: normal;
+  --text-row: 0.9375rem;
+  --text-row--line-height: normal;
+  --text-step: 1.0625rem;
+  --text-step--line-height: normal;
+  --text-section: 1.375rem;
+  --text-section--line-height: normal;
+  --text-stat: 1.625rem;
+  --text-stat--line-height: normal;
+  --text-page: 1.75rem;
+  --text-page--line-height: normal;
+  --text-display: 3.25rem;
+  --text-display--line-height: 1.05;
+
+  --tracking-label: 0.06em;
+  --tracking-eyebrow: 0.08em;
+
+  /* the artboards size content-box: 1360/1200 content + 2×24px padding */
+  --container-app: 88rem;
+  --container-landing: 78rem;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    @apply font-sans;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+  a {
+    color: var(--color-primary);
+    text-decoration-line: underline;
+    text-underline-offset: 2px;
+  }
+  a:hover {
+    color: var(--color-primary-strong);
+  }
+  /* The design's solid 3px blue focus ring, everywhere. */
+  :focus-visible {
+    outline: 3px solid var(--color-info);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
