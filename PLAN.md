@@ -17,22 +17,30 @@ The FPL Advisor web app:
 - a landing page with the team-ID form
 - a dashboard with suggestion cards, squad and fixtures, and a chat panel
 - a history page with the decision log, profile and "your data"
-- three server routes that call FPL and the LLM
+- server routes that call FPL and serve read-only data (they never call an LLM)
+- **bring-your-own AI:** each user pastes their own Gemini API key (Google AI Studio); the browser calls Gemini directly (decided 15 Oct; OpenRouter login comes later)
 
 Public game data comes from the Supabase project that the Go collector fills every hour. Everything personal stays in the manager's browser.
 
 ```
  browser ──(publishable key, read-only)──► Supabase: collector_runs, gameweeks, changes, player_gw_stats, players
     │
-    ├─ IndexedDB (idb-keyval): teamId, pending, suggestions[], feedback, goal, chat, lastSeen
+    ├─ IndexedDB (idb-keyval): teamId, pending, suggestions[], feedback, goal, chat, lastSeen, aiConnection
     │
-    └─ POST (team ID in body only) ─► Next.js route handlers on Cloudflare Workers
-            /api/manager/state ─► FPL public manager endpoints (no CORS, so server side; nothing stored)
-                               ─► Supabase (publishable key) ─► lib/kg: club, availability, next 5 fixtures
-            /api/suggest       ─► lib/kg + lib/advisor (rules, confidence) ─► LLM ranks/explains ─► zod check
-                                  ─► fallback = rule-only ranking
-            /api/chat          ─► LLM + tools over lib/kg (SSE)
+    ├─ POST (team ID in body only) ─► Next.js route handlers (no LLM key, no prompts)
+    │       /api/manager/state ─► FPL public manager endpoints (no CORS, so server side; nothing stored)
+    │                          ─► Supabase (publishable key) ─► lib/kg: club, availability, next 5 fixtures
+    │       /api/suggest       ─► lib/kg + lib/advisor: candidates, facts, confidence, rule-only ranking
+    │       /api/tools         ─► one read-only KG tool per call (for the chat's tool loop)
+    │
+    └─ the user's own Gemini key ─► https://generativelanguage.googleapis.com/v1beta/openai/chat/completions
+                                     (OpenAI-compatible; browser CORS tested OK from localhost on 15 Oct)
+            ranking: candidates + facts ─► JSON schema answer ─► zod + ID/fact check in the browser
+                     ─► any failure, or no key = rule-only ranking
+            chat:    streamed answer; tool calls run against /api/tools
 ```
+
+Our server never sees a prompt, an answer or a user's AI key. Each user's data goes to the provider they chose, under that provider's terms (shown in the Connect panel).
 
 ---
 
@@ -64,13 +72,28 @@ Public game data comes from the Supabase project that the Go collector fills eve
 
 **Personal data:** `idb-keyval` 6.3, client only. Export uses `entries()`; delete-all uses `clear()`.
 
-**LLM:** `@anthropic-ai/sdk` 0.131 with `claude-sonnet-5-5` for the reasoner and chat. The Go collector uses Haiku for news.
-- Structured JSON via `messages.parse()` with a zod output format. Every ID and fact is still re-checked in code.
-- The chat tool runner is capped at `max_iterations` of about 5.
-- **Sonnet 5.5 rules (from the migration guide; I load the claude-api reference before writing this code):**
-  - These return 400: a forced `tool_choice`, `thinking: disabled` or a thinking budget, a non-default `temperature`/`top_p`/`top_k`, and an assistant prefill.
-  - Use `thinking: {type: "between_tools"}` and set `output_config.effort` explicitly (`low`/`medium` for chat).
-  - Handle `stop_reason: "refusal"`.
+**LLM: bring-your-own Gemini key (decided 15 Oct).** The app owns no AI key, and the Go collector's news extractor is rules-only.
+- **Connect:** the user pastes their own Gemini API key from Google AI Studio (aistudio.google.com → Get API key). A student or personal Google account both work, though a school admin may block AI Studio on student accounts. A "Test" button makes one tiny call and shows the result.
+- **Calls:** plain `fetch` (no SDK) to Gemini's **OpenAI-compatible** endpoint, `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`, with `Authorization: Bearer <user key>`.
+  - The browser CORS preflight was tested from `http://localhost:3100` on 15 Oct: it allows POST with `authorization` and `content-type`.
+  - Using the OpenAI format keeps one connector, so OpenRouter can be added later by changing only the base URL and the login.
+- **Model:** the user picks from Gemini's current Flash models; the default is a Flash model that supports JSON schema and function calling. I check the model list on day one of phase 4, because model names change.
+- **Ranking:** `response_format: {type: "json_schema", json_schema: {name, strict: true, schema}}`. The browser checks the answer with zod and the ID/fact checks; any failure → rule-only ranking with `llmCheckFailed`.
+  - Not yet tested: whether Gemini's compatible endpoint honours this exact format and tool calls. Google documents both. I test it on day one of phase 4, and the rule-only fallback covers any gap.
+- **Chat:** OpenAI-format `tools`. The browser runs each tool call against `/api/tools`, sends back `role: "tool"` messages, and stops after about 5 turns. The answer streams straight from Gemini to the browser.
+- **What users should know (shown in the Connect panel):**
+  - Google's free tier may use prompts to improve its products; the paid tier doesn't. The data is mostly public FPL data, since squads are public, but the panel says so plainly.
+  - Free limits are set per Google project and shown in the AI Studio console. A 429 error shows "Gemini's free limit reached, try later", and the cards fall back to rule-only.
+- **Key safety:**
+  - The key lives in IndexedDB (`aiConnection`). It is left out of Export JSON and removed by Delete all.
+  - A strict CSP: `connect-src 'self' https://generativelanguage.googleapis.com <supabase>`, and no third-party scripts.
+  - The key is never logged and never sent to our server.
+  - "Disconnect" deletes the key locally and links to AI Studio's API keys page so the user can revoke it there.
+- **Later (not now): "Connect with OpenRouter".** Notes from the 15 Oct research, for when it's added:
+  - OAuth PKCE runs entirely in the browser: `https://openrouter.ai/auth?callback_url=…&code_challenge=…&code_challenge_method=S256`, then POST `/api/v1/auth/keys`. No client secret is needed, and localhost works.
+  - CORS allows `*`.
+  - Free models allow 50 requests a day, or 1,000 with $10+ of credits.
+  - The best free model is on NVIDIA's trial terms, which allow training on prompts.
 
 **Validation:** zod 4.6 at every trust boundary: request bodies, FPL responses and LLM output.
 
@@ -82,7 +105,7 @@ Public game data comes from the Supabase project that the Go collector fills eve
 - No ISR, no cache components, no `proxy.ts`/middleware, and `images.unoptimized`.
 - **Environment:**
   - `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` go in `.env`; they must exist at build time.
-  - `ANTHROPIC_API_KEY` is set with `wrangler secret put` and read inside the handler.
+  - No LLM key on the server. Only local scripts read `GEMINI_API_KEY` from `.env`: the evaluation replay, which runs with your own key.
   - `.dev.vars` holds only `NEXTJS_ENV=development`.
 
 **Tests:** Vitest 5 in the Node environment on pure `lib/` functions (about 5 files). A curl smoke test covers the routes. No jsdom, no Playwright.
@@ -93,7 +116,7 @@ Public game data comes from the Supabase project that the Go collector fills eve
 
 **Skipped on purpose:**
 - **No state library:** React state plus one hook over idb-keyval.
-- **No TanStack Query, no ORM, no Vercel AI SDK.**
+- **No TanStack Query, no ORM, no AI SDK** (plain `fetch` to Gemini's OpenAI-compatible endpoint).
 - **No analytics.**
 - **No auth.**
 
@@ -112,7 +135,7 @@ fpl-advisor-web/
     history/page.tsx         prerendered shell → <History/> (client)
     api/manager/state/route.ts
     api/suggest/route.ts
-    api/chat/route.ts        SSE
+    api/tools/route.ts       one read-only KG tool per call (chat tool loop); no LLM on the server
     globals.css              Tailwind v4 + @theme tokens (§4)
   components/
     ui/                      shadcn (Radix): button, badge, input, label, restyled to the design
@@ -138,7 +161,10 @@ fpl-advisor-web/
       candidates.ts          transfers, captain, chips (hold value drops near the GW19 cut-off)
       confidence.ts          from chance of playing, score margin, fixture certainty (code, not LLM)
       episodes.ts, profile.ts
-      reasoner.ts            LLM + ID/fact check + rule-only fallback, sets llmCheckFailed
+    llm/                     browser only ("use client"): the user's own Gemini key
+      client.ts              OpenAI-compatible fetch + SSE parsing; base URL = Gemini (OpenRouter later)
+      rank.ts                prompt from candidates + facts, JSON-schema answer, zod + ID/fact check, rule-only fallback
+      chat.ts                tool loop against /api/tools (max ~5 turns), streamed text
     schemas.ts               zod: API bodies, FPL payloads, LLM output
     fixtures/                sample manager + snapshot JSON (tests)
   public/replay/             recorded demo states (phase 5)
@@ -212,6 +238,13 @@ fpl-advisor-web/
 - **Below the cards:**
   - `PendingMovesBar` plus "add a move you made in the FPL app": two native selects, and the in-player list filtered to the same position.
   - `SquadTable` from `/api/manager/state`: grouped by position, with price, availability badge, a Pending tag, and the next 5 fixtures with difficulty colour and digit, blank (—) and double (2×).
+- **AI connection:** a `ConnectAiPanel` with these parts:
+  - "Use your Gemini key": paste the key, then "Test"
+  - a model picker (Gemini Flash models)
+  - a plain note that prompts go to Google under your account's terms, and that the free tier may use them to improve Google products
+  - "Disconnect"
+
+  With no connection the dashboard runs in **rule-only mode**: cards show "Ranked by rules · connect an AI for explanations", and chat is disabled with a Connect link.
 - **Right column:** `ChatPanel`, with streamed answers and source chips. When `get_player` finds several matches, a `choices` event shows one button per player ("Which Bruno do you mean?").
 
 **`/history`:** a prerendered shell plus a client `History`.
@@ -235,7 +268,7 @@ fpl-advisor-web/
 
 ## 6. Server routes (contracts)
 
-All three routes are `POST` with a zod-checked body. The team ID appears only in the `/api/manager/state` body: never in a URL, header, log line or LLM payload.
+All routes are `POST` with a zod-checked body and never call an LLM. The team ID appears only in the `/api/manager/state` body: never in a URL, header, log line or LLM payload.
 
 **`/api/manager/state`**
 - **Request:** `{ teamId, pending[] }`
@@ -252,15 +285,17 @@ All three routes are `POST` with a zod-checked body. The team ID appears only in
 **`/api/suggest`**
 - **Request:** `{ state, feedback[], goal?, trigger: "initial" | "reconsideration" | "pending" }`
   - The client posts back the state from `/api/manager/state`, so the team ID never reaches this route. This replaces ARCHITECTURE §4's `{teamId, pending[], …}`; I'll update §4 to match.
-- **Response:** `{ gw, createdAt, transfers: Card[3], captain: Card & {viceId}, chip: Card & {play}, question?, profile, mode: "llm" | "rule-only", llmCheckFailed }`
+- **Response:** `{ gw, createdAt, candidates[], facts[], cases[], profile, question?, ruleOnly: { transfers: Card[3], captain: Card & {viceId}, chip: Card & {play} } }`. The browser then:
+  1. asks the user's LLM to rank `candidates` with `facts`
+  2. checks the answer
+  3. stores the final `{ …cards, mode: "llm" | "rule-only", llmCheckFailed }` as the suggestion
   - `Card = { candidateId, rank, kind, outId?, inId?, estPoints3, bankAfter, ftAfter, hit, confidence: {label, value}, why, evidence: {factId, src, text, meta}[] }`
-- **What the LLM receives:** candidate IDs, graph and news facts, the closest past cases, the profile, squad, bank, free transfers and chips left. Never a team ID or a name. A unit test checks this.
+- **What the LLM receives (built in the browser by `lib/llm/rank.ts`):** candidate IDs, graph and news facts, the closest past cases, the profile, squad, bank, free transfers and chips left. Never a team ID or a name. A unit test checks the payload builder.
 
-**`/api/chat`**
-- **Request:** `{ state, messages[] }`
-- **Response:** an SSE stream with these events: `delta` (text), `tool` (status), `choices` (`{players: [{id, name, team, pos}]}` from entity linking) and `done`.
-- **Tools:** `get_player` (one match → ID; several → choices; none → say so), `next_fixtures`, `availability`, `evaluate_transfer` and `evaluate_chip`.
-- **Behaviour:** the route returns the `Response` first and writes in the background, with `Cache-Control: no-cache, no-transform`.
+**`/api/tools`** (chat runs in the browser against the user's own Gemini key)
+- **Request:** `{ name, args, state? }`. Exactly one tool per call: `get_player` (one match → ID; several → `choices: [{id, name, team, pos}]`; none → say so), `next_fixtures`, `availability`, `evaluate_transfer` or `evaluate_chip`.
+- **Response:** plain JSON facts with fact IDs. The browser sends them back to the LLM as `role: "tool"` messages and shows `choices` as "Which Bruno do you mean?" buttons.
+- **No streaming on our server:** the answer streams straight from Gemini to the browser, so the Workers SSE risk no longer applies.
 
 ---
 
@@ -283,7 +318,7 @@ All three routes are `POST` with a zod-checked body. The team ID appears only in
      - `news_facts` drops `chance` and makes `expected_return` a `date`
      - the collector struct and the `players` upsert are extended to fill them
      - a new step fills `player_gw_stats` from `event/{gw}/live/` for each finished gameweek, backfilling GW1–7
-     - `news.go` (rules → Haiku), plus the ~100-note labelled sample
+     - `news.go`, **rules only** (no app-owned LLM key). Unmatched notes are stored with `method = "unparsed"` for a manual look. Plus the ~100-note labelled sample.
    - **Web:**
      - generated types, the freshness pill and the deadline
      - `lib/kg.ts`, with Vitest on fixture JSON
@@ -294,11 +329,11 @@ All three routes are `POST` with a zod-checked body. The team ID appears only in
    - Rule-only `/api/suggest`, IndexedDB store, Accept/Reject/Mark as made, and browser reconsideration (a rule-only re-run).
    - Deploy and read CPU time per route from the Workers log; aim for p95 under 7 ms.
 4. **Nov 2–8: cognition.**
-   - **First:** the reasoner (zod check plus fallback), live before the **GW10 deadline, Fri 6 Nov 18:30 UTC (Sat 01:30 Thailand)**, because the agent's team follows it from GW10.
+   - **First:** the Connect panel (Gemini key and Test, plus a day-one check that the JSON-schema format and tool calls work on Gemini's compatible endpoint), then `lib/llm/rank.ts` (JSON schema, zod and ID/fact check, rule-only fallback). It must be live before the **GW10 deadline, Fri 6 Nov 18:30 UTC (Sat 01:30 Thailand)**, because the agent's team follows it from GW10.
    - **Then:** episodes, profile, goal question, the 1–5 rating, and History with real outcomes.
-   - **Chat last:** test streaming with `curl -N` on day one. If it isn't done by Nov 7, ship the non-streaming fallback.
+   - **Chat last:** `lib/llm/chat.ts` (streamed from Gemini, tool loop on `/api/tools`). If streaming misbehaves, use non-streaming with a typing indicator.
 5. **Nov 9–13: evidence and demo.**
-   - `scripts/replay.ts` over GW8–10, with switches `--rule-only`, `--no-cases-profile`, `--no-news`, `--repeat 3` and `--perturb`. It writes JSON with legality, `llmCheckFailed`, the top transfer, the captain vs the real captain, and the explanations for the 30-explanation read.
+   - `scripts/replay.ts` over GW8–10, using your own `GEMINI_API_KEY` from `.env` and one fixed Flash model. The run is spread over days if the free limit bites. It has these switches: `--rule-only`, `--no-cases-profile`, `--no-news`, `--repeat 3` and `--perturb`. It writes JSON with legality, `llmCheckFailed`, the top transfer, the captain vs the real captain, and the explanations for the 30-explanation read.
    - `replay.ts --record gw8-tue` writes `public/replay/gw8-tue.json` (`{state, suggestion, changes, ranAt, deadline}`). `/dashboard?replay=gw8-tue` loads that file instead of the routes and Supabase, shows the "Replay · GW8 as of Tue" chip and writes nothing to IndexedDB. The demo then never depends on live FPL.
    - Classmates rate GW11 suggestions and send their exports by Nov 12.
 
@@ -318,9 +353,9 @@ All three routes are `POST` with a zod-checked body. The team ID appears only in
    - No `proxy.ts`.
    - `--webpack` is the escape hatch.
    - **Fallback:** demo from the laptop.
-4. **SSE buffering on Workers:**
-   - Test early.
-   - **Fallback:** a non-streaming `/api/chat` that returns JSON, with a typing indicator. The UI stays the same.
+4. **Gemini's free tier has limits and can change:** limits are per project and not published, and Google may use free-tier prompts.
+   - **Mitigation:** the Connect panel discloses the data use; 429 handling falls back to rule-only ranking; the replay is spread over days.
+   - **Fallback:** a few dollars on Gemini's paid tier, which isn't used for training, or OpenRouter later.
 5. **Data gaps:** the collector is laptop-only until the cron is on, `player_gw_stats` is empty until phase 2, and anon reads may need grants. All three are handled in phases 0 and 2.
 
 Smaller risks:
@@ -337,7 +372,7 @@ Smaller risks:
 - **Step 03:** "…learns your style. What it learns is saved on your device."
 - **Step 04 title:** "Transfers, captain and chip, with reasons".
 - **Privacy line 1:** add the profile and pending moves, and say that the team ID passes through the server only to fetch the team and is never stored.
-- **Privacy line 3:** "The AI model sees your squad, bank, free transfers, chips left, a summary of your past gameweeks and your chat questions. It never receives your name, team name or team ID."
+- **Privacy line 3 (bring-your-own AI):** "The AI you connect (your own Gemini key) sees your squad, bank, free transfers, chips left, a summary of your past gameweeks and your chat questions. It never receives your name, team name or team ID, and our server never sees your prompts or your AI key." (Apply in phase 4, when the Connect panel lands.)
 
 **Dashboard**
 - **Header pill:** "Your team data stays on this device" → "Your data is saved on this device only".
@@ -362,6 +397,7 @@ Smaller risks:
 4. **Start:** phase 0 now, then phase 1.
 5. **Accent:** green `#1E6B45` only.
 6. **Footer course code:** "CPE 633" (matches the proposal).
+7. **AI: bring-your-own Gemini key only (for now), no app-owned key.** Users paste a Google AI Studio key. The browser calls Gemini's OpenAI-compatible endpoint, and the news extractor is rules-only. "Connect with OpenRouter" is planned for later. Your `GEMINI_API_KEY` in `.env` is used only by local scripts.
 
 **Phase 0 results (15 Oct):**
 - The anon role can already SELECT all nine tables, so no grant is needed.
@@ -373,3 +409,10 @@ Smaller risks:
 - tsc, eslint and `next build` are clean, and all routes are static.
 - Checked in the browser at 1440 px and at 375 px.
 - Deploying is deferred (see above).
+
+**Phase 2 status (15 Oct):**
+- **Go repo:** migration `0002` was applied to Supabase in a transaction, and `bin/collector` was rebuilt for launchd. The first run stored 193 news facts (all rule-parsed, 0 unparsed) and 3,883 `player_gw_stats` rows for GW1–6. A second run added nothing, so reruns don't duplicate.
+- **Run status:** a partial failure, such as a missed gameweek fetch or raw upload, is now a warning in the run note and the run stays `ok`.
+- **Web repo:** `lib/database.types.ts`, `lib/supabase.ts`, the live freshness pill, the next-deadline tile (Asia/Bangkok), and `lib/kg.ts` with 9 Vitest tests. tsc, eslint and the build are clean, and every page is static.
+- **Waiting on the Supabase publishable key in `.env`:** until it's there, the pill hides and the deadline tile shows sample values.
+- **Commits:** nothing is committed in either repo.
