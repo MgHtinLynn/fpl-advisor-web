@@ -5,10 +5,10 @@ import { ConfidenceMeter } from "./confidence-meter";
 import { EvidenceList } from "./evidence-list";
 import { WhyRating } from "./why-rating";
 import type { Decision, Option, SuggestionBase, TransferSuggestion } from "@/lib/contracts";
-import { money } from "@/lib/dashboard/suggestions";
+import { cardStatus, money } from "@/lib/dashboard/suggestions";
 
-/** What a card shows about your answer to it. */
-export type CardView = { open: boolean; decision?: Decision; rating?: number; made: boolean };
+/** What a card shows about your answer to it; `refused` says why "Mark as made" didn't add the move. */
+export type CardView = { open: boolean; decision?: Decision; rating?: number; made: boolean; refused?: string };
 /** Direct props, not inside `ctl`: the React Compiler treats functions in a prop object as callable during render. */
 export type CardHandlers = {
   onToggle: (card: SuggestionBase) => void;
@@ -32,16 +32,7 @@ export function SuggestionCard({
 }: CardProps<SuggestionBase> & { children: ReactNode }) {
   const statusRef = useRef<HTMLParagraphElement>(null);
   const whyId = `why-${card.id}`;
-  const status =
-    ctl.decision === "rejected"
-      ? "Rejected · the advisor will learn from this."
-      : ctl.decision === "accepted"
-        ? ctl.made
-          ? "Accepted · marked as made. It counts as pending until the deadline."
-          : card.move
-            ? "Accepted · saved on this device. Make this change in the FPL app, then mark it as made."
-            : "Accepted · saved on this device."
-        : "";
+  const status = cardStatus(ctl, Boolean(card.move));
 
   return (
     <article id={`card-${card.id}`} tabIndex={-1} className="flex flex-col gap-4 rounded-xl border bg-card p-5">

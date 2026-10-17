@@ -1,9 +1,9 @@
 import { OptionBox, SuggestionCard, type CardProps } from "./suggestion-card";
 import type { ChipSuggestion } from "@/lib/contracts";
+import { chipPick } from "@/lib/dashboard/suggestions";
 
 export function ChipCard({ card, ...rest }: CardProps<ChipSuggestion>) {
-  // The id says which option the advisor suggests ("chip:bboost:play" or "chip:bboost:hold").
-  const [suggested, instead] = card.id.endsWith(":play") ? [card.play, card.hold] : [card.hold, card.play];
+  const [suggested, instead] = chipPick(card);
   return (
     <SuggestionCard card={card} {...rest}>
       <div className="flex flex-wrap gap-x-4.5 gap-y-3">

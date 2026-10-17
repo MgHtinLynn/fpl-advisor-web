@@ -1,15 +1,12 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import type { PendingMove, Pos, SquadPlayer } from "@/lib/contracts";
-import { money } from "@/lib/dashboard/suggestions";
+import type { PendingMove, SquadPlayer } from "@/lib/contracts";
+import { inOptions, money, toInPlayers, toMove, type InPlayer } from "@/lib/dashboard/suggestions";
 import { supabase } from "@/lib/supabase";
 
 export const SELECT =
   "min-h-11 w-full min-w-0 rounded-md border border-input bg-card px-3 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50";
-
-type InPlayer = { id: number; name: string; club: string; price: number; pos: Pos };
-const POS: Pos[] = ["GK", "DEF", "MID", "FWD"]; // players.position 1–4
 
 // ponytail: every player in one read (about 800 rows, under PostgREST's 1,000-row default); page by position past that.
 async function loadPlayers(): Promise<InPlayer[]> {
@@ -18,29 +15,29 @@ async function loadPlayers(): Promise<InPlayer[]> {
     .select("id, web_name, now_cost, position, teams(short_name)")
     .order("web_name");
   if (error) throw error;
-  return data.map((p) => ({
-    id: p.id,
-    name: p.web_name ?? `Player ${p.id}`,
-    club: p.teams?.short_name ?? "?",
-    price: (p.now_cost ?? 0) / 10,
-    pos: POS[(p.position ?? 0) - 1],
-  }));
+  return toInPlayers(data);
 }
 
-export function AddMoveForm({ squad, onAdd }: { squad: SquadPlayer[]; onAdd: (move: PendingMove) => void }) {
+export function AddMoveForm({
+  squad,
+  onAdd,
+}: {
+  squad: SquadPlayer[];
+  /** Why the move was refused, or null once it is added. */
+  onAdd: (move: PendingMove) => string | null;
+}) {
   const [outId, setOutId] = useState("");
   const [inId, setInId] = useState("");
   // Loaded the first time a player out is chosen; "error" retries on the next choice.
   const [players, setPlayers] = useState<InPlayer[] | "loading" | "error" | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
   const out = squad.find((p) => String(p.id) === outId);
-  const options = Array.isArray(players)
-    ? players.filter((c) => c.pos === out?.pos && !squad.some((p) => p.id === c.id))
-    : [];
+  const options = Array.isArray(players) ? inOptions(players, squad, out) : [];
   const note = !supabase
     ? "The live player list isn’t connected on this server, so moves can’t be added here yet."
     : players === "error"
       ? "Couldn’t load the player list. Choose the player out again to retry."
-      : "";
+      : (refused ?? "");
 
   return (
     <form
@@ -50,15 +47,10 @@ export function AddMoveForm({ squad, onAdd }: { squad: SquadPlayer[]; onAdd: (mo
         e.preventDefault();
         const inn = options.find((c) => String(c.id) === inId);
         if (!out || !inn) return;
-        onAdd({
-          label: `${out.name} → ${inn.name}`,
-          out: out.name,
-          in: inn.name,
-          outId: out.id,
-          inId: inn.id,
-          inCost: Math.round(inn.price * 10),
-          outSell: Math.round(out.sell * 10),
-        });
+        // A refused move stays chosen, with the reason in the note.
+        const why = onAdd(toMove(out, inn));
+        setRefused(why);
+        if (why) return;
         setOutId("");
         setInId("");
       }}
@@ -84,6 +76,7 @@ export function AddMoveForm({ squad, onAdd }: { squad: SquadPlayer[]; onAdd: (mo
             onChange={(e) => {
               setOutId(e.target.value);
               setInId("");
+              setRefused(null);
               if (players === null || players === "error") {
                 setPlayers("loading");
                 // On failure the player out is cleared, so choosing him again fires change and retries.

@@ -12,7 +12,8 @@ export function PendingMovesBar({
   pending: PendingMove[];
   squad: SquadPlayer[];
   onUndo: (label: string) => void;
-  onAdd: (move: PendingMove) => void;
+  /** Why the move was refused, or null once it is added. */
+  onAdd: (move: PendingMove) => string | null;
 }) {
   const statusRef = useRef<HTMLParagraphElement>(null);
   const n = pending.length;
