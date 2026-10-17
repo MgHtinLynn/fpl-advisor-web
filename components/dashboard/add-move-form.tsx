@@ -5,7 +5,7 @@ import type { PendingMove, Pos, SquadPlayer } from "@/lib/contracts";
 import { money } from "@/lib/dashboard/suggestions";
 import { supabase } from "@/lib/supabase";
 
-const SELECT =
+export const SELECT =
   "min-h-11 w-full min-w-0 rounded-md border border-input bg-card px-3 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50";
 
 type InPlayer = { id: number; name: string; club: string; price: number; pos: Pos };

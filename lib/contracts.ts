@@ -111,10 +111,12 @@ export type PastGw = {
   points: number;
   overallRank: number | null;
   bank: number;
-  transfers: { outId: number; inId: number; inCost: number }[];
+  /** Names from the KG ("#id" for a player it no longer has), for History. */
+  transfers: { outId: number; inId: number; inCost: number; out: string; in: string }[];
   hit: number;
   /** null before the last 5 gameweeks played: the server fetches only those picks (lib/advisor/state picksGws). */
   captainId: number | null;
+  captain: string | null;
   chip: ChipName | null;
 };
 

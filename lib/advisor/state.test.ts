@@ -231,8 +231,20 @@ describe("squad enrichment", () => {
   it("lists finished gameweeks with transfers, hit, captain and chip", () => {
     expect(s.past.map((p) => p.gw)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(s.past[1]).toMatchObject({ chip: "bboost", captainId: null });
-    expect(s.past[3]).toMatchObject({ bank: 0.5, transfers: [{ outId: 998, inId: SZOBOSZLAI, inCost: 6.5 }] });
-    expect(s.past[5]).toMatchObject({ gw: 6, points: 50, overallRank: 100_000, captainId: HAALAND, chip: null, hit: 0 });
+    expect(s.past[3]).toMatchObject({
+      bank: 0.5,
+      transfers: [{ outId: 998, inId: SZOBOSZLAI, inCost: 6.5, out: "#998", in: "Szoboszlai" }],
+    });
+    expect(s.past[5]).toMatchObject({
+      gw: 6,
+      points: 50,
+      overallRank: 100_000,
+      captainId: HAALAND,
+      captain: "Haaland",
+      chip: null,
+      hit: 0,
+    });
+    expect(s.past[1].captain).toBeNull();
   });
 
   it("advises on the squad from before a Free Hit week (it reverts)", () => {

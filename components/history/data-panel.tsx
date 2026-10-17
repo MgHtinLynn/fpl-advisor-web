@@ -3,21 +3,20 @@ import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { store } from "@/lib/store";
-import { SAMPLE_COUNTS } from "./sample";
 
-export function DataPanel({ deleted, onDeleted }: { deleted: boolean; onDeleted: () => void }) {
+export type Counts = { versions: number; decisions: number; ratings: number; pending: number };
+
+export function DataPanel({ counts, hasTeam, onDeleted }: { counts: Counts; hasTeam: boolean; onDeleted: () => void }) {
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState("");
   const exportRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
 
-  const n = (count: number) => (deleted ? 0 : count);
-  const counts = [
-    ["Suggestions and decisions", n(SAMPLE_COUNTS.suggestions)],
-    ["Pending moves", n(SAMPLE_COUNTS.pending)],
-    ["Why? ratings", n(SAMPLE_COUNTS.ratings)],
-    ["Chat messages", n(SAMPLE_COUNTS.chat)],
-    ["Profile", deleted ? "none" : 1],
+  const rows = [
+    ["Suggestion versions", counts.versions],
+    ["Accept / Reject decisions", counts.decisions],
+    ["Why? ratings", counts.ratings],
+    ["Pending moves", counts.pending],
   ] as const;
 
   async function exportJson() {
@@ -65,7 +64,7 @@ export function DataPanel({ deleted, onDeleted }: { deleted: boolean; onDeleted:
         </p>
       </div>
       <ul className="flex flex-col gap-2 text-sm">
-        {counts.map(([label, value]) => (
+        {rows.map(([label, value]) => (
           <li key={label} className="flex justify-between gap-3">
             <span>{label}</span>
             <span className="font-mono">{value}</span>
@@ -74,9 +73,9 @@ export function DataPanel({ deleted, onDeleted }: { deleted: boolean; onDeleted:
         <li className="flex justify-between gap-3">
           <span>Team ID</span>
           <span>
-            <span className="font-mono">{deleted ? "not saved" : "saved"}</span> ·{" "}
+            <span className="font-mono">{hasTeam ? "saved" : "not saved"}</span> ·{" "}
             <Link href="/">
-              {deleted ? "Add" : "Change"}
+              {hasTeam ? "Change" : "Add"}
               <span className="sr-only"> team ID</span>
             </Link>
           </span>
@@ -86,7 +85,7 @@ export function DataPanel({ deleted, onDeleted }: { deleted: boolean; onDeleted:
         <Button ref={exportRef} onClick={exportJson}>
           Export as JSON
         </Button>
-        {!deleted && !confirming ? (
+        {!confirming ? (
           <Button
             ref={deleteRef}
             variant="destructive-outline"
@@ -110,8 +109,8 @@ export function DataPanel({ deleted, onDeleted }: { deleted: boolean; onDeleted:
           <p className="text-sm leading-normal text-danger-ink">
             <strong id="delete-title">Delete everything on this device?</strong>{" "}
             <span id="delete-desc">
-              Your team ID, suggestions, decisions, ratings, pending moves, chat and profile will be removed. This
-              cannot be undone. Your FPL team is not affected.
+              Your team ID, suggestions, decisions, ratings, pending moves, goal and saved Gemini key will be removed.
+              This cannot be undone. Your FPL team is not affected.
             </span>
           </p>
           <div className="flex flex-wrap gap-2">

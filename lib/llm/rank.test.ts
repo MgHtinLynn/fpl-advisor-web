@@ -86,7 +86,7 @@ const state: ManagerState = {
     },
   ],
   // The overall rank leads back to the team through FPL's public league tables, so it must never be sent.
-  past: [{ gw: 6, points: 61, overallRank: 123_456, bank: 1.5, transfers: [], hit: 0, captainId: 401, chip: null }],
+  past: [{ gw: 6, points: 61, overallRank: 123_456, bank: 1.5, transfers: [], hit: 0, captainId: 401, captain: "Haaland", chip: null }],
   pendingApplied: 0,
 };
 

@@ -9,7 +9,7 @@ const NAV = [
 
 type Props = {
   current: (typeof NAV)[number]["key"];
-  /** Data-mode chip: "Sample data" in phase 1, "Replay · GW8 as of Tue" in Replay mode; absent for live data. */
+  /** Data-mode chip: "Replay · GW8 as of Tue" in Replay mode; absent for live data. */
   replayLabel?: string;
 };
 

@@ -173,10 +173,12 @@ export function buildManagerState(
     };
   };
 
+  const name = (id: number) => kg.players.get(id)?.web_name ?? `#${id}`;
   const past: PastGw[] = history.current
     .filter((h) => kg.gameweeks.get(h.event)?.finished)
     .map((h) => {
       const chip = history.chips.find((c) => c.event === h.event)?.name;
+      const captainId = picks.get(h.event)?.picks.find((p) => p.is_captain)?.element ?? null;
       return {
         gw: h.event,
         points: h.points,
@@ -184,9 +186,16 @@ export function buildManagerState(
         bank: h.bank / 10,
         transfers: transfers
           .filter((t) => t.event === h.event)
-          .map((t) => ({ outId: t.element_out, inId: t.element_in, inCost: t.element_in_cost / 10 })),
+          .map((t) => ({
+            outId: t.element_out,
+            inId: t.element_in,
+            inCost: t.element_in_cost / 10,
+            out: name(t.element_out),
+            in: name(t.element_in),
+          })),
         hit: h.event_transfers_cost,
-        captainId: picks.get(h.event)?.picks.find((p) => p.is_captain)?.element ?? null,
+        captainId,
+        captain: captainId == null ? null : name(captainId),
         chip: isChip(chip) ? chip : null,
       };
     });

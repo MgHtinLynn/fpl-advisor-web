@@ -1,9 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { ErrorBox, post, toLoadError, type LoadError } from "@/components/app-shell/error-box";
 import type {
   AiConnection,
   Decision,
@@ -51,7 +50,6 @@ import { StatusStrip } from "./status-strip";
 import { SuggestionCard, TransferBody, type CardView } from "./suggestion-card";
 
 type Trigger = SuggestRequest["trigger"];
-type LoadError = { status: number; message: string };
 type Work = (live: () => boolean) => Promise<void>;
 /** What a suggest run needs, passed explicitly so async work never reads a stale render. */
 type Ctx = {
@@ -61,35 +59,6 @@ type Ctx = {
   pending: PendingMove[];
   feedback: Feedback[];
 };
-
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-/** POST to our own routes. A failure carries the status and the route's `error` text, never the request body. */
-async function post<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new HttpError(res.status, typeof data?.error === "string" ? data.error : "");
-  return data as T;
-}
-
-function toLoadError(e: unknown): LoadError {
-  if (!(e instanceof HttpError)) return { status: 0, message: "Couldn’t reach the server. Check your connection." };
-  // 404 (no such team, or no picks yet) and 503 (FPL busy, game data not loaded) carry readable text from the route.
-  if (e.status === 404) return { status: 404, message: e.message || "Team not found — check your team ID" };
-  if (e.status === 503) return { status: 503, message: e.message || "FPL is busy, try again" };
-  return { status: e.status, message: "Something went wrong. Try again." };
-}
 
 // A blocked store (private mode) only costs persistence; the dashboard still works for this visit.
 const read = <T,>(key: StoreKey) => store.get<T>(key).catch(() => undefined);
@@ -113,26 +82,6 @@ function CardSkeletons() {
       {[0, 1, 2].map((i) => (
         <div key={i} className={`${PULSE} h-56`} />
       ))}
-    </div>
-  );
-}
-
-function ErrorBox({ error, busy, onRetry }: { error: LoadError; busy: boolean; onRetry: () => void }) {
-  return (
-    <div
-      role="alert"
-      className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-danger-border bg-danger-subtle px-4.5 py-3.5"
-    >
-      <p className="grow basis-80 text-sm font-semibold text-danger-ink">{error.message}</p>
-      {error.status === 404 ? (
-        <Link href="/" className="inline-flex min-h-11 items-center px-1 text-sm font-semibold">
-          Check your team ID
-        </Link>
-      ) : (
-        <Button variant="outline" onClick={onRetry}>
-          {busy ? "Retrying…" : "Retry"}
-        </Button>
-      )}
     </div>
   );
 }

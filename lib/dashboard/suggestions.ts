@@ -22,8 +22,10 @@ const short = new Intl.DateTimeFormat("en-US", {
 });
 export const thaiShort = (iso: string) => short.format(Date.parse(iso)).replace(",", "");
 
-export const cardsOf = (s: Pick<Suggestion, "transfers" | "captain" | "chip">): SuggestionBase[] =>
-  [...s.transfers, s.captain, s.chip].filter((c) => c != null);
+export type Card = Suggestion["transfers"][number] | Suggestion["captain"] | NonNullable<Suggestion["chip"]>;
+
+export const cardsOf = (s: Pick<Suggestion, "transfers" | "captain" | "chip">): Card[] =>
+  [...s.transfers, s.captain, s.chip].filter((c): c is Card => c != null);
 
 /** Players a card depends on: its candidate id ("t:401>355", "c:401"), its move and the "pl:" facts it cites. */
 export function cardPlayerIds(card: SuggestionBase): number[] {
