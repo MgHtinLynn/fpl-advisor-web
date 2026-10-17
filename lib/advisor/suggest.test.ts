@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { SuggestResponse } from "../contracts";
 import type { Row } from "../database.types";
 import { buildKg } from "../kg";
-import { context, est, POS, shrunkEp, transfers, type AdvisorPlayer, type AdvisorState } from "./candidates";
-import { confidence, confidenceLabel } from "./confidence";
+import { captains, context, est, halfEnd, POS, shrunkEp, transfers, type AdvisorPlayer, type AdvisorState } from "./candidates";
+import { confidence, confidenceLabel, scoreMargin } from "./confidence";
 import { suggest } from "./suggest";
 
 // A hand-built league: 6 clubs, every club plays once a gameweek at difficulty 3 (AAA v BBB, CCC v DDD, EEE v FFF).
@@ -174,8 +174,69 @@ describe("transfers", () => {
       ftAfter: 1, // next gameweek's, like the roll card
       hit: 0,
       score: 7,
-      move: { label: "P9 → P102", out: "P9", in: "P102", outId: 9, inId: 102, gw: 7 },
+      // Tenths, what lib/advisor/state's pending overlay moves the bank by: P9's selling price, not his £7.5m.
+      move: { label: "P9 → P102", out: "P9", in: "P102", outId: 9, inId: 102, gw: 7, inCost: 72, outSell: 72 },
     });
+  });
+
+  it("explains the selling price, with or without a rise since the purchase", () => {
+    const price = (id: string) => res.cards.transfers.find((c) => c.id === id)?.evidence.find((e) => e.src === "Price");
+    expect(price("t:9>102")).toMatchObject({ text: "P9: bought at £7.0m, now £7.5m, so you get £7.2m.", factId: "rule:sell-on" });
+    expect(price("t:14>110")?.text).toBe("P14 sells for £7.0m.");
+  });
+
+  it("lets a same-club swap keep a full club at 3 and refuses a buy into it from another club", () => {
+    // P111: a £5.0m defender (ep 9) from club 1, which already has P1, P3 and P4.
+    const ts = run({ bank: 1 }, ROUND, [...squadRows, ...FREE, row(111, 2, 1, 50, 9)]).cards.transfers;
+    const card = (id: string) => ts.find((c) => c.id === id);
+    expect(card("t:3>111")?.gain).toBe("+15.0"); // 27 − 12
+    expect(card("t:4>111")?.gain).toBe("+16.5"); // 27 − 10.5
+    for (const id of ["t:3>111", "t:4>111"]) {
+      expect(card(id)?.evidence.find((e) => e.src === "Club limit")?.text).toBe("AAA reaches the limit of 3 players after this move.");
+    }
+    // Each would gain +18.0 and lead the list without the limit.
+    for (const id of ["t:5>111", "t:6>111", "t:7>111"]) expect(card(id)).toBeUndefined();
+    expect(card("t:14>110")?.evidence.some((e) => e.src === "Club limit")).toBe(true); // EEE: P7, P11, P110
+  });
+
+  it("affords an exact fit and adds the bank in tenths, so float noise never reaches bankAfter", () => {
+    // P103 costs £7.3m: exactly £0.1m + P9's £7.2m.
+    expect(run({ bank: 0.1 }).cards.transfers.find((c) => c.id === "t:9>103")).toMatchObject({ bankAfter: 0, gain: "+14.5" });
+    expect(run({ bank: 8.3 - 8.2 }).cards.transfers.find((c) => c.id === "t:9>103")?.bankAfter).toBe(0); // 0.10000000000000142
+    const noisy = run({ bank: 8.2 - 7.9 }).cards.transfers; // 0.29999999999999893
+    expect(noisy.find((c) => c.id === "t:9>103")?.bankAfter).toBe(0.2);
+    expect(noisy.find((c) => c.id === "t:9>102")?.bankAfter).toBe(0.3);
+  });
+
+  it("keeps the best 3 buys per sale and 15 transfers in all", () => {
+    expect(run({ bank: 2 }).cards.transfers.filter((c) => c.type === "transfer")).toHaveLength(15);
+    // P8 as the only sale: 103 (+9), 101 (+3, club 1 has room now), 102 (+1.5), then 105 (−3.0) and the rest.
+    const kg = buildKg({ teams, players: [...squadRows, ...FREE], fixtures: ROUND, gameweeks, newsFacts: [] });
+    const p8 = SQUAD.filter((p) => p.id === 8);
+    expect(transfers(context(kg, { gw: 7, bank: 0, freeTransfers: 1, chipsLeft: [], squad: p8 })).map((c) => c.buy.id)).toEqual([103, 101, 102]);
+  });
+
+  it("counts the free transfers a move uses and the ones carried into next gameweek", () => {
+    expect(res.cards.transfers.find((c) => c.id === "t:9>102")?.evidence.find((e) => e.src === "FPL rules")?.text).toBe("Uses your free transfer.");
+    const two = run({ freeTransfers: 2 }).cards.transfers;
+    const t = two.find((c) => c.id === "t:9>102")!;
+    expect(t.ftAfter).toBe(2);
+    expect(t.evidence.find((e) => e.src === "FPL rules")?.text).toBe("Uses 1 of your 2 free transfers.");
+    expect(two.find((c) => c.id === "roll")).toMatchObject({ ftAfter: 3, roll: { meta: "Make no change and carry 3 free transfers into Gameweek 8." } });
+    const five = run({ freeTransfers: 5 }).cards.transfers;
+    expect(five.find((c) => c.id === "t:9>102")?.ftAfter).toBe(5);
+    expect(five.find((c) => c.id === "roll")).toMatchObject({
+      roll: { meta: "Make no change. You already hold the maximum of 5 free transfers, so one is lost." },
+    });
+  });
+
+  it("ranks whatever there is when fewer than 3 different players can be sold", () => {
+    // Keepers only, bank 0: P1 → P109 is the one affordable move (P2's £4.0m is short of £4.5m).
+    const ts = run({ squad: SQUAD.filter((p) => p.pos === "GK") }).cards.transfers;
+    expect(ts.map((c) => [c.id, c.rank])).toEqual([
+      ["t:1>109", 1],
+      ["roll", 2],
+    ]);
   });
 
   it("charges a 4-point hit when there is no free transfer", () => {
@@ -206,6 +267,29 @@ describe("transfers", () => {
     expect(est(3.8, 0, fx3, 0, 1)).toBe(0);
   });
 
+  it("values a doubtful player under 50% (badge 'out') at his chance, not 0", () => {
+    // P14 flagged 'd' at 25%: FPL's ep_next 1.25 is form 5 × 25%, for next gameweek only.
+    const squad = SQUAD.map((p) => (p.id === 14 ? { ...p, status: "out" as const, chance: 25, epNext: 1.25 } : p));
+    const kg = buildKg({ teams, players: [...squadRows, ...FREE], fixtures: ROUND, gameweeks, newsFacts: [] });
+    const sales = transfers(context(kg, { gw: 7, bank: 0, freeTransfers: 1, chipsLeft: [], squad })).filter((c) => c.out.id === 14);
+    expect(sales.map((c) => c.buy.id)).toEqual([110]);
+    expect(sales[0].estOut).toBeCloseTo(11.25); // 1.25 + 5 + 5
+    const card = run({ squad }).cards.transfers.find((c) => c.id === "t:14>110")!;
+    expect(card.gain).toBe("+6.8"); // 6 × 3 − 11.25
+    expect(card.evidence.find((e) => e.src === "Availability")?.text).toBe("P14: 25% chance of playing.");
+  });
+
+  it("keeps the free transfers in a Wildcard or Free Hit week: the move is free and next week has one more", () => {
+    const wc = run({ pendingChip: "wildcard", chipsLeft: ["freehit", "bboost", "3xc"] }).cards.transfers.find((c) => c.id === "t:9>102")!;
+    expect(wc).toMatchObject({ hit: 0, ftAfter: 2 });
+    expect(wc.evidence.find((e) => e.src === "FPL rules")?.text).toBe("Free in your Wildcard week, so you keep your 1 free transfer.");
+    const fh = run({ pendingChip: "freehit", chipsLeft: ["wildcard", "bboost", "3xc"], freeTransfers: 2 }).cards.transfers;
+    for (const c of fh) expect(c.ftAfter).toBe(3);
+    expect(fh.find((c) => c.id === "t:9>102")?.evidence.find((e) => e.src === "FPL rules")?.text).toBe(
+      "Free in your Free Hit week, so you keep your 2 free transfers.",
+    );
+  });
+
   it("scores a bench sale against the weakest starter in his position, since bench points don't count", () => {
     // Bench GK P2 (2 × 3) and starting GK P1 (4 × 3) → P109 (4.5 × 3): either way P109 only replaces P1's points.
     const keepers = SQUAD.filter((p) => p.pos === "GK"); // only GK sales, so the top-15 cut keeps both
@@ -228,6 +312,25 @@ describe("transfers", () => {
     const rest = ts.slice(3).map((c) => c.score!);
     expect(rest).toEqual([...rest].sort((a, b) => b - a));
     expect(ts.map((c) => c.rank)).toEqual(ts.map((_, i) => i + 1));
+  });
+});
+
+describe("context", () => {
+  const at = (gw: number, fixtures = ROUND) =>
+    context(buildKg({ teams, players: [], fixtures, gameweeks, newsFacts: [] }), { gw, bank: 0, freeTransfers: 1, chipsLeft: [], squad: [] });
+
+  it("looks to the end of the half plus 3 gameweeks, at least 5, and stops after GW38", () => {
+    expect([7, 19, 36].map((gw) => at(gw).slots.get(1)!.length)).toEqual([16, 5, 3]);
+    expect([halfEnd(19), halfEnd(20)]).toEqual([19, 38]);
+  });
+
+  it("reads a missing difficulty as 3 and clamps it to 1–5; with no finished gameweek the factor is absolute", () => {
+    // GW7: AAA's difficulty missing, BBB's 2; CCC's out of range.
+    const edited = ROUND.map((f) => (f.id === 70 ? { ...f, home_difficulty: null, away_difficulty: 2 } : f.id === 71 ? { ...f, home_difficulty: 7 } : f));
+    const { slots } = at(7, edited);
+    expect(slots.get(1)![0][0]).toMatchObject({ fdr: 3, factor: 1 });
+    expect(slots.get(2)![0][0]).toMatchObject({ fdr: 2, factor: 1.1 });
+    expect(slots.get(3)![0][0]).toMatchObject({ fdr: 5, factor: 0.7 });
   });
 });
 
@@ -288,6 +391,14 @@ describe("captain", () => {
     const out = run({ squad: SQUAD.map((p) => (p.id === 13 ? { ...p, status: "out" as const } : p)) }).cards.captains;
     expect(out.map((c) => c.id)).not.toContain("c:13");
   });
+
+  it("never offers a bench player, and a starter whose club blanks scores 0", () => {
+    expect(run({ squad: SQUAD.map((p) => (p.id === 15 ? { ...p, epNext: 20 } : p)) }).cards.captains.map((c) => c.id)).not.toContain("c:15");
+    const blank = ROUND.filter((f) => f.id !== 70); // GW7: AAA and BBB don't play
+    expect(run({}, blank).cards.captains[0].id).toBe("c:10");
+    const kg = buildKg({ teams, players: [...squadRows, ...FREE], fixtures: blank, gameweeks, newsFacts: [] });
+    expect(captains(context(kg, { gw: 7, bank: 0, freeTransfers: 1, chipsLeft: [], squad: SQUAD })).find((c) => c.p.id === 13)?.est).toBe(0);
+  });
 });
 
 describe("chips", () => {
@@ -330,6 +441,42 @@ describe("chips", () => {
     expect(forced[0].hold.meta).toBe("Holding loses a chip: 4 chips left for 4 deadlines, and only one can be played per gameweek.");
     expect(run({ gw: 15 }).cards.chips.every((c) => c.id.endsWith(":hold"))).toBe(true);
   });
+
+  it("leaves nothing to decide once a chip is marked as played (one per gameweek)", () => {
+    expect(run({ pendingChip: "wildcard", chipsLeft: ["freehit", "bboost", "3xc"] }).cards.chips).toEqual([]);
+  });
+
+  it("plays Wildcard from 4 players to fix and Free Hit from 3 blanking starters, even when now beats later", () => {
+    const out = (ids: number[]) => SQUAD.map((p) => (ids.includes(p.id) ? { ...p, status: "out" as const, chance: 0 } : p));
+    const wildcard = (ids: number[]) => run({ squad: out(ids) }).cards.chips.find((c) => c.id.startsWith("chip:wildcard"));
+    expect(wildcard([1, 3, 4, 5])?.id).toBe("chip:wildcard:play");
+    expect(wildcard([1, 3, 4])).toMatchObject({ id: "chip:wildcard:hold", hold: { meta: "Not worth playing yet: 3 players to fix now." } });
+    const blank = ROUND.filter((f) => f.id !== 72); // GW7: EEE and FFF don't play, so starters P11 and P14 have no match
+    expect(run({}, blank).cards.chips.find((c) => c.id.startsWith("chip:freehit"))).toMatchObject({
+      id: "chip:freehit:hold",
+      hold: { meta: "Not worth playing yet: 2 starters without a match now." },
+    });
+  });
+
+  it("holds Bench Boost and Triple Captain for a later double", () => {
+    const { chips } = run({}, [...ROUND, fx(997, 9, 2, 5)]).cards; // GW9: BBB and EEE play twice
+    // Bench 2 + 2 + 3 + 2 now; P2 and P7 count twice in GW9. P13's 7 now, 14 in GW9.
+    expect(chips.find((c) => c.id === "chip:bboost:hold")?.hold.meta).toBe("Gameweek 9 looks better: 13.0 points vs 9.0 points now.");
+    expect(chips.find((c) => c.id === "chip:3xc:hold")?.hold.meta).toBe("Gameweek 9 looks better: 14.0 points vs 7.0 points now.");
+    expect(chips[0].note).toBe("Next double gameweek: Gameweek 9 (BBB).");
+  });
+
+  it("opens the second half at GW20 and plays what is left once each remaining deadline needs a chip", () => {
+    const gw20 = run({ gw: 20 }).cards.chips;
+    expect(gw20.every((c) => c.id.endsWith(":hold"))).toBe(true);
+    expect(gw20.find((c) => c.id === "chip:bboost:hold")?.evidence.find((e) => e.src === "FPL rules")?.text).toBe(
+      "Bench Boost can be played once in Gameweeks 20–38; 19 deadlines left, including this one.",
+    );
+    const gw35 = run({ gw: 35 }).cards.chips;
+    expect(gw35.every((c) => c.id.endsWith(":play"))).toBe(true);
+    expect(gw35[0].hold.meta).toBe("Holding loses a chip: 4 chips left for 4 deadlines, and only one can be played per gameweek.");
+    expect(run({ gw: 38 }).cards.chips[0].hold.meta).toBe("Holding loses the chip: Gameweek 38 is the last deadline before it expires.");
+  });
 });
 
 describe("confidence", () => {
@@ -350,6 +497,27 @@ describe("confidence", () => {
     expect(at(180)).toBe(0.68); // 0.85 × (0.6 + 0.4 × 180 / 360)
     expect(at(400)).toBe(at(null));
   });
+
+  it("measures a score against the best other score of its kind", () => {
+    expect([scoreMargin(5, 5, 3), scoreMargin(3, 5, 3), scoreMargin(5, 5, 5)]).toEqual([2, -2, 0]);
+  });
+
+  it("saturates the margin at +1.5 and bottoms it out at −0.5", () => {
+    const inputs = [
+      { chance: 1, margin: 0 },
+      { chance: 1, margin: 1.5 },
+      { chance: 1, margin: -0.5 },
+      { chance: 1, margin: 2, blanks: 3 },
+      { chance: 1, margin: 2, minutes: 0 },
+    ];
+    expect(inputs.map((x) => confidence(x))).toEqual([
+      { label: "Medium", value: 0.55 },
+      { label: "High", value: 1 },
+      { label: "Low", value: 0.4 },
+      { label: "High", value: 0.85 },
+      { label: "Medium", value: 0.6 },
+    ]);
+  });
 });
 
 describe("response", () => {
@@ -364,6 +532,7 @@ describe("response", () => {
     }
     const ids = variants[0].facts.map((f) => f.id);
     expect(ids).toEqual(expect.arrayContaining(["pl:9", "nf:3", "fx:70", "rule:sell-on", "rule:hit", "rule:three-per-club", "rule:chip-window"]));
+    expect(variants[0].facts.find((f) => f.id === "fx:70")).toMatchObject({ text: "Gameweek 7: AAA v BBB.", meta: "Difficulty 3 for AAA, 3 for BBB" });
   });
 
   it("sorts every list by score (transfers after the top 3, which sell different players) and ranks transfers in that order", () => {

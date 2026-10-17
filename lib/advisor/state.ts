@@ -14,6 +14,8 @@ export type ManagerPayloads = {
 };
 
 const POS: Pos[] = ["GK", "DEF", "MID", "FWD"]; // FPL element_type 1–4
+/** Tenths: £4.0m, FPL's lowest starting price. */
+const MIN_PRICE = 40;
 const OUT_LABEL = new Map([
   ["i", "Injured"],
   ["s", "Suspended"],
@@ -92,9 +94,9 @@ export function buildManagerState(
     if (!seen || Date.parse(t.time) > Date.parse(seen.time)) lastBuy.set(t.element_in, t);
   }
   // A player the KG doesn't have (left the league mid-season) keeps what was paid, never 0: /api/suggest rejects
-  // a price of 0.
+  // a price of 0. With nothing paid on record (held since GW1), FPL's lowest starting price stands in.
   const nowCost = (id: number) =>
-    kg.players.get(id)?.now_cost ?? lastBuy.get(id)?.element_in_cost ?? joinPrices?.get(id) ?? 0;
+    kg.players.get(id)?.now_cost ?? lastBuy.get(id)?.element_in_cost ?? joinPrices?.get(id) ?? MIN_PRICE;
   // Players never transferred in were bought with the first squad: at the season-start price (now −
   // cost_change_start) for a GW1 manager, at the joining gameweek's price for a later one.
   const purchaseOf = (id: number) =>
@@ -128,7 +130,7 @@ export function buildManagerState(
     const i = squad.findIndex((s) => s.id === m.outId);
     const incoming = kg.players.get(m.inId);
     if (i < 0 || !incoming || incoming.position !== squad[i].type || squad.some((s) => s.id === m.inId)) return false;
-    const cost = m.inCost ?? incoming.now_cost ?? 0;
+    const cost = m.inCost ?? nowCost(m.inId);
     bank -= cost - (m.outSell ?? sellOf(squad[i]));
     if (!freeWeek) ft = Math.max(0, ft - 1);
     squad[i] = { ...squad[i], id: m.inId, purchase: cost, captain: false, vice: false, pending: true };

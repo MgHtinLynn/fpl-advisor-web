@@ -51,6 +51,24 @@ describe("nextFixtures", () => {
     expect(nextFixtures(postponed, ARS, 9, 1)[0].fixtures.map((f) => f.fact)).toEqual(["fx:87"]);
   });
 
+  it("gives nothing outside the season or for n = 0, one slot from GW38, and blanks for a club with no fixtures", () => {
+    expect([nextFixtures(kg, ARS, 0), nextFixtures(kg, ARS, 39), nextFixtures(kg, ARS, 7, 0)]).toEqual([[], [], []]);
+    expect(nextFixtures(kg, ARS, 38).map((s) => s.gw)).toEqual([38]);
+    // What a squad player missing from the KG gets (lib/advisor/state teamId 0).
+    expect(nextFixtures(kg, 999, 7).map((s) => [s.gw, s.blank, s.fixtures.length])).toEqual([7, 8, 9, 10, 11].map((gw) => [gw, true, 0]));
+  });
+
+  it("passes a missing difficulty through and shows an unknown opponent as '?'", () => {
+    expect(nextFixtures(moveFixture(71, { home_difficulty: null }), ARS, 8, 1)[0].fixtures[0]).toMatchObject({ fact: "fx:71", difficulty: null });
+    const noEverton = buildKg({ ...real, teams: real.teams.filter((t) => t.id !== EVE) });
+    expect(nextFixtures(noEverton, ARS, 8, 1)[0].fixtures[0].opponentShort).toBe("?");
+  });
+
+  it("drops a fixture missing one of its teams for both sides", () => {
+    const halfKnown = moveFixture(71, { away_id: null });
+    for (const team of [ARS, EVE]) expect(nextFixtures(halfKnown, team, 8, 1)[0]).toMatchObject({ fixtures: [], blank: true });
+  });
+
   it("flags a double, fixtures in kickoff order", () => {
     const rescheduled = moveFixture(71, { gw: 9, kickoff: "2026-11-04T19:30:00+00:00" });
     const [gw8, gw9] = nextFixtures(rescheduled, ARS, 8, 2);
@@ -108,5 +126,14 @@ describe("clubCount", () => {
     expect(clubCount(kg, squad, 2)).toBe(2);
     expect(clubCount(kg, squad, 20)).toBe(0);
     expect(clubCount(kg, [999_999], ARS)).toBe(0);
+    expect(clubCount(kg, [1, 1, 1], ARS)).toBe(3); // no dedupe: callers pass distinct ids
+  });
+});
+
+describe("recent appearances", () => {
+  it("keys player_recent_apps by player with a citable fact, and is empty without the view", () => {
+    const row = { player_id: 9, n_gws: 8, apps: 6, full_apps: 4, minutes: 450, points: 20 };
+    expect(buildKg({ ...real, recentApps: [row] }).recent.get(9)).toEqual({ fact: "ra:9", ...row });
+    expect(kg.recent.size).toBe(0);
   });
 });

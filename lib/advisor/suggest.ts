@@ -15,6 +15,7 @@ import type {
 import { availability, type Kg } from "../kg";
 import {
   avail,
+  availOf,
   captains,
   chips,
   comeback,
@@ -64,7 +65,7 @@ const fmtSlot = (slot: Fixture[] = []) =>
 const fmtSlots = (slots: Fixture[][], n: number) => slots.slice(0, n).map(fmtSlot).join(" · ") || "no fixtures";
 const blanks = (slots: Fixture[][], n: number) => slots.slice(0, n).filter((s) => s.length === 0).length;
 const statusText = (p: Shown) =>
-  p.status === "out" ? (p.statusLabel ?? "out") : p.chance == null ? "available" : `${p.chance}% chance of playing`;
+  !availOf(p) ? (p.statusLabel ?? "out") : p.chance == null ? "available" : `${p.chance}% chance of playing`;
 const ev = (src: string, text: string, meta: string, factId?: string): Evidence =>
   factId ? { src, text, meta, factId } : { src, text, meta };
 const top2 = (scores: number[]) => {
@@ -75,7 +76,10 @@ const byScore = (a: { score?: number }, b: { score?: number }) => (b.score ?? 0)
 
 export function suggest(kg: Kg, state: AdvisorState, createdAt: string): SuggestResponse {
   const ctx = context(kg, state);
-  const { gw, freeTransfers: ft } = state;
+  const { gw, freeTransfers: ft, pendingChip } = state;
+  // Like lib/advisor/state freeTransfers(): a Wildcard or Free Hit week's transfers are free and keep the FTs.
+  const freeWeek = pendingChip === "wildcard" || pendingChip === "freehit";
+  const ftRoll = Math.min(ft + 1, 5);
 
   // Facts are registered as cards cite them, so `facts` holds exactly what the cards (and the LLM) may cite.
   const facts = new Map<string, Fact>();
@@ -169,7 +173,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
       gain: signed(c.gain),
       gainLabel: "estimated points over next 3 GWs",
       bankAfter: c.bankAfter,
-      ftAfter: Math.min(Math.max(ft - 1, 0) + 1, 5), // next gameweek's, like the roll card
+      ftAfter: freeWeek ? ftRoll : Math.min(Math.max(ft - 1, 0) + 1, 5), // next gameweek's, like the roll card
       hit: c.hit,
       score: round2(c.gain),
       confidence: confidence({
@@ -218,9 +222,11 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
           "FPL rules",
           c.hit
             ? "You have no free transfers, so this move costs 4 points."
-            : ft === 1
-              ? "Uses your free transfer."
-              : `Uses 1 of your ${ft} free transfers.`,
+            : freeWeek
+              ? `Free in your ${CHIP_NAME[pendingChip]} week, so you keep your ${plural(ft, "free transfer")}.`
+              : ft === 1
+                ? "Uses your free transfer."
+                : `Uses 1 of your ${ft} free transfers.`,
           "Game rules",
           rule("rule:hit"),
         ),
@@ -231,7 +237,6 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
     };
   });
 
-  const ftRoll = Math.min(ft + 1, 5);
   const bestMove = transferCards[0];
   transferCards.push({
     id: "roll",
@@ -299,7 +304,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
       pointsLabel: `estimated points as captain in Gameweek ${gw} (doubled)`,
       score: round2(est),
       confidence: confidence({
-        chance: avail(p.status === "out", p.chance),
+        chance: availOf(p),
         margin: scoreMargin(est, cTop, cSecond),
         blanks: slot.length ? 0 : 1,
         minutes: p.minutes,
@@ -380,7 +385,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
       score: round2((play ? 1 : 0) + (now.value - laterValue) / Math.max(now.value, laterValue, 1)),
       // Margin here is play vs hold in the chip's own unit: chips of different kinds don't compete.
       confidence: confidence({
-        chance: involved.length ? involved.reduce((s, p) => s + avail(p.status === "out", p.chance), 0) / involved.length : 1,
+        chance: involved.length ? involved.reduce((s, p) => s + availOf(p), 0) / involved.length : 1,
         margin: Math.abs(now.value - laterValue),
         minutes: minutes.length ? Math.min(...minutes) : null,
       }),

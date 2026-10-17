@@ -3,8 +3,8 @@ import type { PendingMove } from "../contracts";
 import type { FplHistory, FplPicks, FplTransfer } from "../fpl";
 import snapshot from "../fixtures/kg-snapshot.json";
 import { buildKg } from "../kg";
-import { chipsLeft } from "./chips";
-import { buildManagerState, freeTransfers, sellingPrice, statusOf } from "./state";
+import { chipsLeft, isChip } from "./chips";
+import { adviceGw, buildManagerState, freeTransfers, picksGws, sellingPrice, squadPicksOf, statusOf } from "./state";
 
 // Real KG of 15 Oct 2026 (GW1–6 finished, GW7 next); Haaland gets a +£0.6m season rise so the GW1 squad rule shows.
 const kg = buildKg({
@@ -69,6 +69,7 @@ describe("selling price", () => {
     expect(sellingPrice(60, 64)).toBe(62);
     expect(sellingPrice(60, 57)).toBe(57);
     expect(sellingPrice(60, 60)).toBe(60);
+    expect(sellingPrice(45, 50)).toBe(47);
   });
 
   it("prices each player from his latest purchase, or the season start for the GW1 squad", () => {
@@ -82,6 +83,27 @@ describe("selling price", () => {
     const late = buildManagerState(kg, { history, transfers, picks, joinPrices: new Map([[HAALAND, 152]]) }, []);
     expect(byId(late, HAALAND)).toMatchObject({ purchase: 15.2, sell: 15.4 });
     expect(s.squadValue).toBe(38.5);
+  });
+
+  it("passes a fall since the season start on in full for the GW1 squad", () => {
+    // Tzolakis started the season at £5.0m and is £4.7m now.
+    const fell = buildKg({ ...snapshot, newsFacts: [], players: snapshot.players.map((p) => (p.id === TZOLAKIS ? { ...p, cost_change_start: -3 } : p)) });
+    expect(byId(buildManagerState(fell, { history, transfers, picks }, []), TZOLAKIS)).toMatchObject({ price: 4.7, purchase: 5, sell: 4.7 });
+  });
+
+  it("keeps what was paid for a player the KG doesn't have, and is never 0 (/api/suggest rejects it)", () => {
+    // #999999 is gone from the KG: bought in GW6 for £5.5m, or held since GW1 with no price on record.
+    const gone = new Map([5, 6].map((gw) => [gw, picksFor(gw, 5, [...squad, pick(999_999, 5, 3)])]));
+    const buy: FplTransfer = { element_in: 999_999, element_in_cost: 55, element_out: 995, event: 6, time: "2026-10-09T11:00:00Z" };
+    const bought = buildManagerState(kg, { history, transfers: [...transfers, buy], picks: gone }, []);
+    expect(byId(bought, 999_999)).toMatchObject({ name: "#999999", club: "?", teamId: 0, price: 5.5, purchase: 5.5, sell: 5.5, epNext: 0, minutes: null, status: "fit" });
+    const held = buildManagerState(kg, { history, transfers, picks: gone }, []);
+    expect(byId(held, 999_999)).toMatchObject({ price: 4, purchase: 4, sell: 4 }); // FPL's lowest starting price
+    // A pending buy whose KG row has no price yet, stored without one.
+    const unpriced = buildKg({ ...snapshot, newsFacts: [], players: snapshot.players.map((p) => (p.id === CALAFIORI ? { ...p, now_cost: null } : p)) });
+    const s = buildManagerState(unpriced, { history, transfers, picks }, [{ label: "Saliba → Calafiori", outId: SALIBA, inId: CALAFIORI }]);
+    expect(byId(s, CALAFIORI)).toMatchObject({ price: 4, purchase: 4, sell: 4 });
+    expect(s.bank).toBe(2.4); // 0.5 + 5.9 − 4.0
   });
 });
 
@@ -110,6 +132,18 @@ describe("free transfers", () => {
     expect(freeTransfers(team1, 7)).toBe(5);
   });
 
+  it("keeps them in a Free Hit week, uses part of a bank, and ignores the first week's transfers, in any row order", () => {
+    const cases: [FplHistory, number, number][] = [
+      [hist([gwRow(1), gwRow(2), gwRow(3, 6)], [{ name: "freehit", event: 3 }]), 4, 3],
+      [hist([gwRow(1), gwRow(2), gwRow(3), gwRow(4, 2)]), 5, 2], // 3 banked, 2 used
+      [hist([gwRow(5, 3), gwRow(6)]), 7, 2], // joined in GW5: his first week leaves 1, whatever he did before its deadline
+    ];
+    for (const [h, gw, ft] of cases) {
+      expect(freeTransfers(h, gw)).toBe(ft);
+      expect(freeTransfers({ ...h, current: [...h.current].reverse() }, gw)).toBe(ft);
+    }
+  });
+
   it("is 2 for this squad's GW7 (1 a week used, GW5 rolled)", () => {
     expect(build().freeTransfers).toBe(2);
   });
@@ -133,6 +167,16 @@ describe("chipsLeft", () => {
   });
   it("opens Wildcard and Free Hit from GW2", () => {
     expect(chipsLeft([], 1)).toEqual(["bboost", "3xc"]);
+  });
+  it("resets at GW20 and closes after GW38", () => {
+    expect(chipsLeft([{ name: "wildcard", event: 19 }], 19)).not.toContain("wildcard");
+    expect(chipsLeft([{ name: "wildcard", event: 19 }], 20)).toContain("wildcard");
+    expect(chipsLeft([{ name: "wildcard", event: 20 }], 21)).not.toContain("wildcard");
+    expect(chipsLeft([], 38)).toEqual(["wildcard", "freehit", "bboost", "3xc"]);
+    expect(chipsLeft([], 39)).toEqual([]);
+  });
+  it("knows only FPL's four chip names, not inherited keys", () => {
+    expect(["toString", "", null, "3xc"].map(isChip)).toEqual([false, false, false, true]);
   });
 });
 
@@ -197,6 +241,25 @@ describe("pending overlay", () => {
     expect(none.pendingApplied).toBe(0);
     expect(none).toMatchObject({ bank: 0.5, freeTransfers: 2, squadValue: 38.5 });
   });
+
+  it("skips a move whose player in the KG doesn't know", () => {
+    const s = build([{ label: "Saliba → ?", outId: SALIBA, inId: 999_999 }]);
+    expect(s).toMatchObject({ pendingApplied: 0, bank: 0.5, freeTransfers: 2 });
+    expect(s.squad.map((p) => p.id)).toContain(SALIBA);
+  });
+
+  it("ignores a chip already played this half and takes one chip a gameweek; Free Hit transfers are free too", () => {
+    const bb = build([{ label: "Play Bench Boost", gw: 7, chip: "bboost" }]); // played in GW2
+    expect(bb.pendingChip).toBeUndefined();
+    expect(bb).toMatchObject({ chipsLeft: ["wildcard", "freehit", "3xc"], freeTransfers: 2 });
+    const fh = build([{ label: "Play Free Hit", gw: 7, chip: "freehit" }, ...moves]);
+    expect(fh).toMatchObject({ pendingApplied: 3, freeTransfers: 2, pendingChip: "freehit", chipsLeft: ["wildcard", "3xc"] });
+    const both = build([
+      { label: "Play Wildcard", gw: 7, chip: "wildcard" },
+      { label: "Play Triple Captain", gw: 7, chip: "3xc" },
+    ]);
+    expect(both).toMatchObject({ pendingChip: "wildcard", chipsLeft: ["freehit", "3xc"] });
+  });
 });
 
 describe("squad enrichment", () => {
@@ -208,6 +271,12 @@ describe("squad enrichment", () => {
     expect(statusOf("d", 50)).toEqual({ status: "50" });
     expect(statusOf("d", 25)).toEqual({ status: "out" });
     expect(statusOf("d", 0)).toEqual({ status: "out" });
+    expect([statusOf("d", null), statusOf("d", 74), statusOf("d", 49), statusOf(null, null)]).toEqual([
+      { status: "75" },
+      { status: "50" },
+      { status: "out" },
+      { status: "fit" },
+    ]);
     expect(statusOf("i", 0)).toEqual({ status: "out", statusLabel: "Injured" });
     expect(statusOf("s", 0)).toEqual({ status: "out", statusLabel: "Suspended" });
     expect(statusOf("u", 0)).toEqual({ status: "out", statusLabel: "Unavailable" });
@@ -255,6 +324,26 @@ describe("squad enrichment", () => {
     const s = build([], fh);
     expect(s.squad.map((p) => p.id)).toEqual([RAYA, SALIBA, SZOBOSZLAI, HAALAND, TZOLAKIS]);
     expect(s.bank).toBe(0.5);
+  });
+
+  it("advises on a Free Hit squad when it is the only week played, and needs the latest week's picks", () => {
+    const fhOnly = picksFor(5, 30, [pick(PICKFORD, 1, 1)], "freehit");
+    expect(squadPicksOf({ current: [gwRow(5)], chips: [] }, new Map([[5, fhOnly]]))).toBe(fhOnly);
+    expect(() => build([], new Map([[5, picksFor(5, 5)]]))).toThrow("no picks for the latest gameweek");
+  });
+
+  it("fetches the picks of the last 5 played gameweeks, in order", () => {
+    const played = (events: number[]): FplHistory => ({ current: events.map((e) => gwRow(e)), chips: [] });
+    expect(picksGws(played([1, 2, 3, 4, 5, 6, 7, 8]))).toEqual([4, 5, 6, 7, 8]);
+    expect(picksGws(played([2, 1]))).toEqual([1, 2]);
+  });
+
+  it("advises on FPL's next gameweek, else the first unfinished one, and refuses once the season is over", () => {
+    const season = (finished: boolean[]) =>
+      buildKg({ teams: [], players: [], fixtures: [], newsFacts: [], gameweeks: finished.map((f, i) => ({ id: i + 1, deadline: null, is_next: null, finished: f })) });
+    expect(adviceGw(kg)).toBe(7);
+    expect(adviceGw(season([true, false]))).toBe(2);
+    expect(() => adviceGw(season([true, true]))).toThrow("the season is over");
   });
 
   it("moves on to the next gameweek once FPL's history has the one the KG still calls next", () => {

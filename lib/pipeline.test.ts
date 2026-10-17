@@ -28,13 +28,14 @@ const picks: FplPicks = {
     is_vice_captain: element === 426,
   })),
 };
-const history = (chips: FplHistory["chips"]): FplHistory => ({
+// event_transfers: made each week (the transfers themselves aren't needed: GW1 prices hold for the whole squad).
+const history = (chips: FplHistory["chips"], event_transfers = 0): FplHistory => ({
   current: [1, 2, 3, 4, 5, 6].map((event) => ({
     event,
     points: 50,
     overall_rank: 1000,
     bank: 5,
-    event_transfers: 0,
+    event_transfers,
     event_transfers_cost: 0,
   })),
   chips,
@@ -42,15 +43,15 @@ const history = (chips: FplHistory["chips"]): FplHistory => ({
 // Cash (£4.4m) → Hall (£5.3m) with £0.5m in the bank: Hall's price has risen since, so the overlaid bank is −£0.4m.
 const pending: PendingMove[] = [{ label: "Cash → Hall", out: "Cash", in: "Hall", outId: 32, inId: 449, gw: 7 }];
 
-function run(chips: FplHistory["chips"], moves = pending) {
+function run(chips: FplHistory["chips"], moves = pending, weekly = 0) {
   const state = buildManagerState(
     kg,
-    { history: history(chips), transfers: [], picks: new Map([1, 2, 3, 4, 5, 6].map((gw) => [gw, picks])) },
+    { history: history(chips, weekly), transfers: [], picks: new Map([1, 2, 3, 4, 5, 6].map((gw) => [gw, picks])) },
     moves,
   );
   const body = suggestRequestSchema.parse(JSON.parse(JSON.stringify({ state, feedback: [], trigger: "initial" })));
   const resp = suggest(kg, body.state, "2026-10-16T00:00:00Z");
-  return { state, resp, stored: toSuggestion(resp, ruleOnly(resp), "initial", moves) };
+  return { state, body, resp, stored: toSuggestion(resp, ruleOnly(resp), "initial", moves) };
 }
 
 describe("state → suggest → rule-only → stored suggestion", () => {
@@ -76,8 +77,47 @@ describe("state → suggest → rule-only → stored suggestion", () => {
       expect(new Set(after).size).toBe(15);
       expect(kg.players.get(inId!)!.position).toBe(kg.players.get(outId!)!.position);
       for (const id of after) expect(after.filter((x) => club(x) === club(id)).length).toBeLessThanOrEqual(3);
+      expect([1, 2, 3, 4].map((pos) => after.filter((id) => kg.players.get(id)!.position === pos).length)).toEqual([2, 5, 5, 3]);
       expect(t.bankAfter).toBeGreaterThanOrEqual(0);
     }
+  });
+
+  it("moves the bank by the selling price minus the cost, in tenths, from a negative bank", () => {
+    const { state, resp } = run([]);
+    const sell = new Map(state.squad.map((p) => [p.id, Math.round(p.sell * 10)]));
+    const ts = resp.cards.transfers.filter((t) => t.type === "transfer");
+    expect(ts.length).toBeGreaterThan(0);
+    for (const t of ts) {
+      expect(t.move!.outSell).toBe(sell.get(t.move!.outId!));
+      expect(t.bankAfter).toBeCloseTo(-0.4 + (t.move!.outSell! - t.move!.inCost!) / 10);
+    }
+    // B.Fernandes sells for £11.9m (no rise since GW1), Cherki costs £7.9m: −0.4 + 11.9 − 7.9.
+    expect(ts[0]).toMatchObject({ id: "t:426>399", bankAfter: 3.6, move: { outSell: 119, inCost: 79 } });
+  });
+
+  it("keeps every field the advisor reads through the schema: the stripped state gives the same advice", () => {
+    const { state, resp } = run([]);
+    expect(suggest(kg, state, "2026-10-16T00:00:00Z")).toEqual(resp);
+  });
+
+  it("carries a chip marked as played through the schema, so no chip decision is offered", () => {
+    const { state, body, resp, stored } = run([], [...pending, { label: "Play Wildcard", gw: 7, chip: "wildcard" }]);
+    expect(state.pendingChip).toBe("wildcard");
+    expect(body.state.pendingChip).toBe("wildcard");
+    expect(resp.cards.chips).toEqual([]);
+    expect(stored.chip).toBeNull();
+  });
+
+  it("charges every transfer 4 points once a pending move used the last free transfer", () => {
+    const { state, resp } = run([], pending, 1); // a transfer every week leaves 1 free transfer for GW7; Cash → Hall uses it
+    expect(state.freeTransfers).toBe(0);
+    const ts = resp.cards.transfers.filter((t) => t.type === "transfer");
+    expect(ts.length).toBeGreaterThan(0);
+    for (const t of ts) {
+      expect(t).toMatchObject({ hit: 4, ftAfter: 1 });
+      expect(t.evidence.find((e) => e.src === "FPL rules")?.text).toBe("You have no free transfers, so this move costs 4 points.");
+    }
+    expect(resp.cards.transfers.find((t) => t.id === "roll")?.ftAfter).toBe(1);
   });
 
   it("cites only known facts and stores a rule-only suggestion for the advice gameweek", () => {

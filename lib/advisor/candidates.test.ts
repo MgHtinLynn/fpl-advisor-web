@@ -68,6 +68,13 @@ describe("est per slot", () => {
     expect(est(2.5, 0.5, [...FDR3, ...FDR3, ...FDR3])).toBeCloseTo(2.5 + 5 + 5);
   });
 
+  it("splits a double's ep_next per match, leaves a blank next gameweek at 0 and clips a comeback to the slots", () => {
+    const F = FDR3[0][0];
+    expect(est(6, 1, [[F, F], [F]])).toBeCloseTo(9); // 3 + 3, then 3
+    expect(est(0, 1, [[], [F]])).toBe(0);
+    expect(est(0, 0, [[F], [F], [F]], 1, 10, { slot: 2, ep: 4 })).toBe(4); // slot 1 still out, `to` stops at 3 slots
+  });
+
   it("divides difficulty by the club's last 4 finished fixtures, the divisor clamped at 0.8", () => {
     const { slots } = context(buildKg(rows()), state);
     expect(slots.get(1)![0][0].factor).toBeCloseTo(1.25); // after four 5s (mean factor 0.7, not × 1.43)
@@ -87,6 +94,17 @@ describe("est per slot", () => {
     expect(comeback(context(buildKg({ ...rows(), recentApps: [] }), state), OUT)).toBeUndefined();
     expect(comeback(context(buildKg(rows("loan", "2027-01-01")), state), OUT)).toBeUndefined();
     expect(comeback(context(buildKg(rows("hamstring", null as unknown as string)), state), OUT)).toBeUndefined();
+  });
+
+  it("has no comeback for a player who can play, stale news or no points per appearance", () => {
+    const ctx = context(buildKg(rows()), state);
+    expect(comeback(ctx, { ...OUT, status: "fit", chance: null })).toBeUndefined();
+    expect(comeback(ctx, { ...OUT, chance: 25 })).toBeUndefined(); // FPL's 'd' at 25%: the badge says out, his chance counts
+    const stale = rows();
+    stale.players[0] = { ...stale.players[0], news: "" }; // P10's note was cleared after the fact was extracted
+    expect(comeback(context(buildKg(stale), state), OUT)).toBeUndefined();
+    const negative = { ...rows(), recentApps: [{ player_id: 10, n_gws: 4, apps: 4, full_apps: 4, minutes: 360, points: -2 }] };
+    expect(comeback(context(buildKg(negative), state), OUT)).toBeUndefined();
   });
 
   it("shows the return date and recent games on the transfer card, citing facts the LLM may quote", () => {

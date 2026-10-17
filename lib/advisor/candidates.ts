@@ -35,7 +35,8 @@ export const REGULAR = 360;
 
 /** Chance of playing as 0–1: 0 when out, 1 when FPL has no doubt. */
 export const avail = (out: boolean, chance: number | null) => (out ? 0 : chance == null ? 1 : chance / 100);
-const availOf = (p: Pick<AdvisorPlayer, "status" | "chance">) => avail(p.status === "out", p.chance);
+/** A squad player's chance of playing. The badge "out" also covers FPL's 'd' under 50% (state.ts statusOf), whose chance counts. */
+export const availOf = (p: Pick<AdvisorPlayer, "status" | "chance">) => avail(p.status === "out" && !p.chance, p.chance);
 
 // ponytail: ep_next is FPL's estimate for the whole NEXT gameweek (both matches of a double, 0 in a blank), and
 // it already includes FPL's chance of playing (ep_next = form × chance / 100). Spreading it per match over later
@@ -252,7 +253,7 @@ function chipValue(ctx: Ctx, chip: ChipName, i: number): ChipValue {
     }
     case "wildcard": {
       // Out now (only known for this gameweek), or difficulty 4–5 in 2 of the next 4 gameweeks.
-      const players = squad.filter((p) => (i === 0 && availOf(p) === 0) || hardRun(slotsOf(ctx, p.teamId), i));
+      const players = squad.filter((p) => (i === 0 && p.status === "out") || hardRun(slotsOf(ctx, p.teamId), i));
       return { players, value: players.length };
     }
   }
