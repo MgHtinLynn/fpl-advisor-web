@@ -75,7 +75,7 @@ function payload(resp: SuggestResponse, state: ManagerState, goal?: Goal) {
         gain: `${t.gain} (${t.gainLabel})`,
         hit: t.hit,
         bankAfter: t.bankAfter,
-        ftAfter: t.ftAfter,
+        ftNextGw: t.ftAfter, // next gameweek's count, like the roll card's
       })),
       captains: resp.cards.captains.slice(0, 5).map((c) => ({
         ...base(c),

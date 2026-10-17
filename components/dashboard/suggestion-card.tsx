@@ -159,7 +159,7 @@ export function TransferBody({ card }: { card: TransferSuggestion }) {
           </p>
         ) : (
           <p>
-            <span className="text-ink-3">Free transfers after:</span>{" "}
+            <span className="text-ink-3">Free transfers next GW:</span>{" "}
             <span className="font-mono font-semibold">{card.ftAfter}</span>
           </p>
         )}

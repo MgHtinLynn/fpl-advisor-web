@@ -86,7 +86,11 @@ export function AddMoveForm({ squad, onAdd }: { squad: SquadPlayer[]; onAdd: (mo
               setInId("");
               if (players === null || players === "error") {
                 setPlayers("loading");
-                loadPlayers().then(setPlayers, () => setPlayers("error"));
+                // On failure the player out is cleared, so choosing him again fires change and retries.
+                loadPlayers().then(setPlayers, () => {
+                  setPlayers("error");
+                  setOutId("");
+                });
               }
             }}
             className={SELECT}

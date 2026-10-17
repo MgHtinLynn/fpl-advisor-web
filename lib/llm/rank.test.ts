@@ -239,6 +239,7 @@ describe("rankWithLlm", () => {
     const fetch = answer(valid);
     await rankWithLlm(resp, state, conn);
     const body = String(fetch.mock.calls[0][1]?.body);
+    expect(body).toContain('\\"ftNextGw\\"'); // next gameweek's free transfers, named as such
     expect(body).toContain("E. Player");
     expect(body).not.toContain("teamId");
     expect(body).not.toContain(conn.key);
