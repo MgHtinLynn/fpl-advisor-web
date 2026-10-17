@@ -71,6 +71,8 @@ describe("chatCompletion", () => {
     await expect(chatCompletion({ conn, messages, signal: ac.signal })).rejects.toBeInstanceOf(AiUnavailableError);
     expect(hang.mock.calls[0][1]?.signal?.aborted).toBe(true);
     await expect(chatCompletion({ conn, messages, timeoutMs: 5 })).rejects.toBeInstanceOf(AiUnavailableError);
+    // The caller's signal (rank passes one) must not replace the timeout.
+    await expect(chatCompletion({ conn, messages, signal: new AbortController().signal, timeoutMs: 5 })).rejects.toBeInstanceOf(AiUnavailableError);
   });
 });
 
@@ -101,6 +103,10 @@ describe("firstWorkingModel", () => {
 
     vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(new Response("", { status: 429 })).mockResolvedValueOnce(ok()));
     expect(await firstWorkingModel(KEY, ["gemini-3.5-flash", "gemini-3.1-flash-lite"])).toBe("gemini-3.1-flash-lite");
+
+    // A 429 on any model is the limit, even when a later one answers 503.
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(new Response("", { status: 429 })).mockResolvedValueOnce(new Response("busy", { status: 503 })));
+    await expect(firstWorkingModel(KEY, ["gemini-3.5-flash", "gemini-3.1-flash-lite"])).rejects.toBeInstanceOf(AiLimitError);
   });
 });
 

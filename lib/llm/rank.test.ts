@@ -9,7 +9,7 @@ import type {
   SuggestResponse,
   TransferSuggestion,
 } from "../contracts";
-import { FALLBACK_MODEL, firstWorkingModel, GEMINI_BASE, listModels, orderModels } from "./client";
+import { AiKeyError, FALLBACK_MODEL, firstWorkingModel, GEMINI_BASE, listModels, orderModels } from "./client";
 import { rankWithLlm, ruleOnly } from "./rank";
 
 const conn: AiConnection = { provider: "gemini", key: "test-key-not-real", model: "gemini-2.5-flash" };
@@ -152,7 +152,8 @@ describe("rankWithLlm", () => {
     const fetch = answer(pick(["roll", "t:1>50", "t:3>51"]));
     expect(await rankWithLlm(big, state, conn)).toMatchObject({ mode: "llm" });
     expect(JSON.parse(JSON.parse(String(fetch.mock.calls[0][1]?.body)).messages[1].content).candidates.transfers.map((t: { id: string }) => t.id)).toContain("roll");
-    for (const bad of [pick(["t:21>52", "t:1>50", "t:3>51"]), pick(["t:1>50", "t:7>50", "t:3>51"]), pick(["roll", "t:1>50", "t:3>51"], "c:2")]) {
+    // t:21>51 is a real card (index 10) with distinct moves, so only the top-10 cut rejects it.
+    for (const bad of [pick(["t:21>51", "t:1>50", "t:5>52"]), pick(["t:1>50", "t:7>50", "t:3>51"]), pick(["roll", "t:1>50", "t:3>51"], "c:2")]) {
       answer(bad);
       expect(await rankWithLlm(big, state, conn)).toMatchObject({ mode: "rule-only", llmCheckFailed: true });
     }
@@ -231,10 +232,11 @@ describe("rankWithLlm", () => {
     expect(Object.keys(schema.properties)).toEqual(["transfers", "captain"]);
   });
 
-  it("falls back on 429 with the limit message, not a check failure", async () => {
-    answer({}, 429);
+  it("falls back on 429 with the limit message, not a check failure, and no retry", async () => {
+    const fetch = answer({}, 429);
     const r = await rankWithLlm(resp, state, conn);
     expect(r).toMatchObject({ mode: "rule-only", llmCheckFailed: false, error: "Gemini's free limit reached, try later" });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it.each([401, 403])("reads a %i as a rejected key, with no retry", async (status) => {
@@ -329,6 +331,14 @@ describe("rankWithLlm", () => {
     for (const leak of ["Haaland", "2026-10-17T10:00:00Z", "101.2", "6.8"]) expect(body).not.toContain(leak);
   });
 
+  it("sends at most 5 captain candidates", async () => {
+    const fetch = answer(valid);
+    const six = Array.from({ length: 6 }, (_, i) => captain(`c:${i + 1}`));
+    await rankWithLlm({ ...resp, cards: { ...resp.cards, captains: six } }, state, conn);
+    const p = JSON.parse(JSON.parse(String(fetch.mock.calls[0][1]?.body)).messages[1].content);
+    expect(p.candidates.captains.map((c: { id: string }) => c.id)).toEqual(["c:1", "c:2", "c:3", "c:4", "c:5"]);
+  });
+
   it("passes the goal (null when unset), and mentions Triple Captain only when there is a chip card", async () => {
     const sentFor = async (r: SuggestResponse, goal?: Goal) => {
       const fetch = answer(valid);
@@ -390,7 +400,9 @@ describe("model choice", () => {
   });
 
   it("stops at a rejected key", async () => {
-    vi.stubGlobal("fetch", async () => new Response('[{"error":{"message":"Please pass a valid API key"}}]', { status: 400 }));
-    await expect(firstWorkingModel(conn.key, ["gemini-3.5-flash"])).rejects.toThrow("rejected");
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response('[{"error":{"message":"Please pass a valid API key"}}]', { status: 400 }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(firstWorkingModel(conn.key, ["gemini-3.5-flash", "gemini-3.1-flash-lite"])).rejects.toBeInstanceOf(AiKeyError);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
