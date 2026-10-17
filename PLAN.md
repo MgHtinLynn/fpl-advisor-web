@@ -105,8 +105,8 @@ Our server never sees a prompt, an answer or a user's AI key. Each user's data g
 - No ISR, no cache components, no `proxy.ts`/middleware, and `images.unoptimized`.
 - **Environment:**
   - `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` go in `.env`; they must exist at build time.
-  - No LLM key on the server. Only local scripts read `GEMINI_API_KEY` from `.env`: the evaluation replay, which runs with your own key.
-  - `.dev.vars` holds only `NEXTJS_ENV=development`.
+  - No LLM key on the server. Only local scripts read `GEMINI_API_KEY`, from `.env.gemini`: the live Gemini test and the evaluation replay, which run with your own key. It must not be in `.env`, because OpenNext copies every `.env` variable into the Worker (`.open-next/cloudflare/next-env.mjs`).
+  - `.dev.vars` holds `NEXTJS_ENV=development` and local test values for the site lock (`SITE_USER`, `SITE_PASSWORD`).
 
 **Tests:** Vitest 5 in the Node environment on pure `lib/` functions (about 5 files). A curl smoke test covers the routes. No jsdom, no Playwright.
 
@@ -169,7 +169,7 @@ fpl-advisor-web/
     fixtures/                sample manager + snapshot JSON (tests)
   public/replay/             recorded demo states (phase 5)
   scripts/replay.ts          evaluation replay (local only)
-  open-next.config.ts  wrangler.jsonc  next.config.ts  postcss.config.mjs
+  open-next.config.ts  wrangler.jsonc  worker.ts (site lock)  next.config.ts  postcss.config.mjs
 ```
 
 ---
@@ -332,7 +332,7 @@ All routes are `POST` with a zod-checked body and never call an LLM. The team ID
    - **Then:** episodes, profile, goal question, the 1–5 rating, and History with real outcomes.
    - **Chat last:** `lib/llm/chat.ts` (streamed from Gemini, tool loop on `/api/tools`). If streaming misbehaves, use non-streaming with a typing indicator.
 5. **Nov 9–13: evidence and demo.**
-   - `scripts/replay.ts` over GW8–10, using your own `GEMINI_API_KEY` from `.env` and one fixed Flash model. The run is spread over days if the free limit bites. It has these switches: `--rule-only`, `--no-cases-profile`, `--no-news`, `--repeat 3` and `--perturb`. It writes JSON with legality, `llmCheckFailed`, the top transfer, the captain vs the real captain, and the explanations for the 30-explanation read.
+   - `scripts/replay.ts` over GW8–10, using your own `GEMINI_API_KEY` from `.env.gemini` and one fixed Flash model. The run is spread over days if the free limit bites. It has these switches: `--rule-only`, `--no-cases-profile`, `--no-news`, `--repeat 3` and `--perturb`. It writes JSON with legality, `llmCheckFailed`, the top transfer, the captain vs the real captain, and the explanations for the 30-explanation read.
    - `replay.ts --record gw8-tue` writes `public/replay/gw8-tue.json` (`{state, suggestion, changes, ranAt, deadline}`). `/dashboard?replay=gw8-tue` loads that file instead of the routes and Supabase, shows the "Replay · GW8 as of Tue" chip and writes nothing to IndexedDB. The demo then never depends on live FPL.
    - Classmates rate GW11 suggestions and send their exports by Nov 12.
 
@@ -402,7 +402,7 @@ Smaller risks:
 - The anon role can already SELECT all nine tables, so no grant is needed.
 - `player_gw_stats` and `news_facts` are empty (phase 2).
 - The collector runs on the laptop. The GitHub cron needs the three Actions secrets.
-- **Deferred (you, 15 Oct):** the FPL Worker probe and every Cloudflare deploy are skipped for now. The app runs locally (`npm run dev`). The probe Worker is written; re-check risks 1–4 in §8 when deploying resumes.
+- **Deferred (you, 15 Oct), resumed 17 Oct:** the FPL Worker probe and every Cloudflare deploy were skipped until 17 Oct. See "Deploy status (17 Oct)" below.
 
 **Phase 1 status (15 Oct):** all three screens are ported with sample data, and the review findings are fixed.
 - tsc, eslint and `next build` are clean, and all routes are static.
@@ -427,3 +427,8 @@ Smaller risks:
   - The top 3 transfer cards now sell 3 different players (rule-only order, and the Gemini check rejects a repeated sell when that is achievable).
   - Bench Boost confidence uses the bench player with the fewest minutes, usually the backup goalkeeper, so it is mostly Low. Tune from the replay.
 
+**Deploy status (17 Oct):**
+- **Live at** https://fpl-advisor-web.htinlin01.workers.dev (the first deploy was from the laptop; a custom domain from the Student Pack comes later as a `routes` entry with `custom_domain: true`).
+- **Gemini key out of the Worker:** OpenNext copies every `.env` variable into the Worker (`.open-next/cloudflare/next-env.mjs`), so `GEMINI_API_KEY` moved to `.env.gemini`. The Worker is 1.46 MiB gzipped (Free limit 3 MiB).
+- **CI/CD (`.github/workflows/deploy.yml`):** every push and PR runs `npm ci`, lint, tsc and the tests; a push to `main` also runs `npm run deploy`. Repo settings need the secret `CLOUDFLARE_API_TOKEN` and the variables `CLOUDFLARE_ACCOUNT_ID`, `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. The deploy job stops unless the key starts with `sb_publishable_`. Simulated in a clean clone: all steps pass, and with env vars only the Worker holds no `.env` values.
+- **Site lock:** `worker.ts` (the wrangler `main`) asks for HTTP Basic credentials before anything is served, including static files (`assets.run_worker_first`). The credentials are the Worker secrets `SITE_USER` and `SITE_PASSWORD`, set once with `npx wrangler secret put`; deploys keep them. With either unset, the site answers 503 (fails closed). Local preview reads test values from `.dev.vars`. `lib/site-lock.test.ts` covers the check.

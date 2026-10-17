@@ -1,12 +1,15 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "main": ".open-next/worker.js",
+  // worker.ts = the site lock (SITE_USER/SITE_PASSWORD secrets), then the OpenNext Worker.
+  "main": "worker.ts",
   "name": "fpl-advisor-web",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": {
     "directory": ".open-next/assets",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
+    // Static files go through worker.ts too, so the lock covers them.
+    "run_worker_first": true
   },
   "services": [
     // Self-reference binding; the service name must match the worker name.
