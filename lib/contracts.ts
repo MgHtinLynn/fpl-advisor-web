@@ -100,6 +100,7 @@ export type PastGw = {
   bank: number;
   transfers: { outId: number; inId: number; inCost: number }[];
   hit: number;
+  /** null before the last 5 gameweeks played: the server fetches only those picks (lib/advisor/state picksGws). */
   captainId: number | null;
   chip: ChipName | null;
 };

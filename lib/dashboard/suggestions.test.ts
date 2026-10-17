@@ -9,7 +9,7 @@ import {
   toSuggestion,
   withRechecks,
 } from "./suggestions";
-import { ruleOnly } from "../llm/rank"; // relative: vitest has no "@/" alias
+import { ruleOnly } from "../llm/rank";
 
 const base = { kind: "Transfer", ask: "", confidence: { label: "Medium", value: 0.5 }, evidence: [] };
 const transfer = (out: number, inn: number): TransferSuggestion => ({

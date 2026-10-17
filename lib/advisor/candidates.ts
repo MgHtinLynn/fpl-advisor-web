@@ -1,8 +1,7 @@
 // Rule candidates for /api/suggest (ARCHITECTURE §3.5 step 2): transfers, captain, chips.
 // Pure: the Kg and the posted state in, plain numbers out. lib/advisor/suggest.ts turns them into cards.
 import type { ChipName, Fdr, Fixture, ManagerState, Pos, SquadPlayer } from "../contracts";
-import type { Row } from "../database.types";
-import { nextFixtures, type Kg } from "../kg";
+import { nextFixtures, type Kg, type KgPlayer } from "../kg";
 
 /** The squad fields the advisor reads; a full SquadPlayer fits. */
 export type AdvisorPlayer = Pick<
@@ -89,7 +88,7 @@ const epOf = (ctx: Ctx, p: AdvisorPlayer) => shrunkEp(p.epNext, p.minutes, ctx.p
 
 export type TransferCandidate = {
   out: AdvisorPlayer;
-  buy: Row<"players">;
+  buy: KgPlayer;
   estOut: number;
   estIn: number;
   /** estIn − estOut − hit, over the next 3 gameweeks. */
@@ -109,7 +108,7 @@ export function transfers(ctx: Ctx): TransferCandidate[] {
   for (const p of state.squad) perClub.set(p.teamId, (perClub.get(p.teamId) ?? 0) + 1);
 
   // Buyable players by position, each 3-GW estimate computed once.
-  const pool: Record<Pos, { row: Row<"players">; team: number; cost: number; est: number }[]> = {
+  const pool: Record<Pos, { row: KgPlayer; team: number; cost: number; est: number }[]> = {
     GK: [],
     DEF: [],
     MID: [],

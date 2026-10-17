@@ -2,14 +2,19 @@
 // Every returned item carries a `fact` id ("fx:71", "pl:9", "nf:3", "gw:8") that explanations cite.
 import type { Row } from "./database.types";
 
-type Fixture = Row<"fixtures">;
-type NewsFact = Row<"news_facts">;
+// Only the columns the KG reads: lib/kg-load.ts selects exactly these, and tsc fails if the two drift apart.
+type Fixture = Pick<Row<"fixtures">, "id" | "gw" | "home_id" | "away_id" | "home_difficulty" | "away_difficulty" | "kickoff">;
+type NewsFact = Pick<Row<"news_facts">, "id" | "player_id" | "source_text" | "kind" | "expected_return" | "method">;
+export type KgPlayer = Pick<
+  Row<"players">,
+  "id" | "web_name" | "team_id" | "position" | "now_cost" | "status" | "news" | "chance_next" | "ep_next" | "cost_change_start" | "minutes"
+>;
 
 export type KgRows = {
-  teams: Row<"teams">[];
-  players: Row<"players">[];
+  teams: Pick<Row<"teams">, "id" | "short_name">[];
+  players: KgPlayer[];
   fixtures: Fixture[];
-  gameweeks: Row<"gameweeks">[];
+  gameweeks: Pick<Row<"gameweeks">, "id" | "deadline" | "is_next" | "finished">[];
   newsFacts: NewsFact[];
 };
 

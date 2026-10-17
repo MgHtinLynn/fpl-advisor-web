@@ -58,6 +58,14 @@ export function adviceGw(kg: Kg): number {
 
 const playedGws = (history: FplHistory) => history.current.map((h) => h.event).sort((a, b) => a - b);
 
+/**
+ * The gameweeks whose picks a state call fetches: the last 5 played. The squad needs the latest (and the one
+ * before a Free Hit week); past[].captainId is null for older weeks.
+ * ponytail: one picks call per played week would pass Workers Free's 50 subrequests late in the season. If
+ * History needs older captains, keep the ones the browser has seen in IndexedDB.
+ */
+export const picksGws = (history: FplHistory) => playedGws(history).slice(-5);
+
 /** The squad to advise on: the latest picks, or the ones before a Free Hit week (that squad reverts, with its bank). */
 export function squadPicksOf(history: FplHistory, picks: Map<number, FplPicks>) {
   const played = playedGws(history);

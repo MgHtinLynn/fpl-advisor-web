@@ -31,12 +31,24 @@ export async function loadKg(): Promise<{ kg: Kg; ranAt: string }> {
   const ranAt = run.data.ran_at;
   if (cache?.ranAt === ranAt) return cache;
 
+  // PostgREST returns at most 1,000 rows per query and drops the rest without an error. players (~800 by
+  // January), fixtures (380), teams and gameweeks stay under it; news_facts grows all season, so it is read
+  // newest first and capped at that size.
+  // ponytail: a note older than the newest 1,000 facts (about 6 weeks at Oct's ~22 new notes a day) loses its
+  // kind and return date but keeps its text (players.news). Add a current-news view in the collector repo
+  // (news_facts joined to players on player_id and news = source_text) and select from it if that bites.
   const [teams, players, fixtures, gameweeks, newsFacts] = await Promise.all([
-    db.from("teams").select("*"),
-    db.from("players").select("*"),
-    db.from("fixtures").select("*"),
-    db.from("gameweeks").select("*"),
-    db.from("news_facts").select("*"),
+    db.from("teams").select("id,short_name"),
+    db
+      .from("players")
+      .select("id,web_name,team_id,position,now_cost,status,news,chance_next,ep_next,cost_change_start,minutes"),
+    db.from("fixtures").select("id,gw,home_id,away_id,home_difficulty,away_difficulty,kickoff"),
+    db.from("gameweeks").select("id,deadline,is_next,finished"),
+    db
+      .from("news_facts")
+      .select("id,player_id,source_text,kind,expected_return,method")
+      .order("id", { ascending: false })
+      .limit(1000),
   ]);
   for (const r of [teams, players, fixtures, gameweeks, newsFacts]) {
     if (r.error) throw new KgUnavailableError(r.error.message);

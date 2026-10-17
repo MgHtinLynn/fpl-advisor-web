@@ -65,7 +65,7 @@ const HEADERS = { "User-Agent": "Mozilla/5.0 (fpl-advisor; KMUTT student project
 
 async function get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
   for (let retried = false; ; retried = true) {
-    let res: Response;
+    let res: Response | undefined;
     let body: unknown;
     try {
       res = await fetch(BASE + path, { headers: HEADERS, signal: AbortSignal.timeout(10_000) });
@@ -82,7 +82,7 @@ async function get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
     } catch (err) {
       if (err instanceof FplNotFoundError || err instanceof FplBusyError) throw err;
       // timeout, network error, or a non-JSON page ("The game is being updated")
-      throw new FplBusyError("FPL did not answer with JSON");
+      throw new FplBusyError(res ? `FPL answered ${res.status} without JSON` : "FPL did not answer");
     }
     return schema.parse(body);
   }
