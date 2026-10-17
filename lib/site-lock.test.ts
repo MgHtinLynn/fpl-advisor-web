@@ -37,6 +37,14 @@ describe("unlocks", () => {
     }
   });
 
+  it("compares every byte of the digests, not only the first or the last", async () => {
+    // Found by search: the SHA-256 of each shares one byte with that of "demo:right" (the first, then the last).
+    const digest = async (s: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+    const [right, first, last] = await Promise.all(["demo:right", "demo:wrong130", "demo:wrong217"].map(digest));
+    expect([first[0], last[31]]).toEqual([right[0], right[31]]);
+    for (const s of ["demo:wrong130", "demo:wrong217"]) expect(await unlocks(basic(s), "demo", "right"), s).toBe(false);
+  });
+
   it("fails closed when the lock is not configured", async () => {
     expect(await unlocks(basic(":"), "", "")).toBe(false);
     expect(await unlocks(basic("demo:"), "demo", undefined)).toBe(false);
@@ -53,6 +61,11 @@ describe("withCsp", () => {
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(res.headers.get("Content-Security-Policy")).toBe(CSP);
     expect(await res.text()).toBe("x");
+  });
+
+  it("replaces a CSP the response already carries, so ours is the only policy", () => {
+    const res = withCsp(new Response("x", { headers: { "Content-Security-Policy": "default-src *" } }));
+    expect(res.headers.get("Content-Security-Policy")).toBe(CSP);
   });
 
   it("works on a response whose headers are immutable, as asset responses are", () => {
@@ -139,14 +152,16 @@ describe("gate", () => {
     expect(res.headers.get("Content-Security-Policy")).toBe(CSP);
   });
 
-  it("sends a POST straight to Next with its body unread, never to the assets", async () => {
-    const { env: e, ASSETS, next } = env();
-    const r = req("/api/suggest", { method: "POST", body: '{"trigger":"initial"}' });
-    const res = await gate(r, e, next);
-    expect(ASSETS.fetch).not.toHaveBeenCalled();
-    expect(next).toHaveBeenCalledExactlyOnceWith(r);
-    expect(r.bodyUsed).toBe(false);
-    expect(res.headers.get("Content-Security-Policy")).toBe(CSP);
+  it("sends any other method straight to Next with its body unread, never to the assets", async () => {
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      const { env: e, ASSETS, next } = env();
+      const r = req("/api/suggest", { method, body: '{"trigger":"initial"}' });
+      const res = await gate(r, e, next);
+      expect(ASSETS.fetch, method).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalledExactlyOnceWith(r);
+      expect(r.bodyUsed).toBe(false);
+      expect(res.headers.get("Content-Security-Policy")).toBe(CSP);
+    }
   });
 });
 
