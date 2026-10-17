@@ -50,11 +50,14 @@ export function freeTransfers(history: FplHistory, gw: number): number {
   return ft;
 }
 
+/** After GW38 there is nothing to advise on: the routes answer 503 season_over. */
+export class SeasonOverError extends Error {}
+
 /** The gameweek advice is for: FPL's next one, else the first unfinished. */
 export function adviceGw(kg: Kg): number {
   const gws = [...kg.gameweeks.values()].sort((a, b) => a.id - b.id);
   const next = gws.find((g) => g.is_next) ?? gws.find((g) => !g.finished);
-  if (!next) throw new Error("the season is over"); // ponytail: no off-season mode
+  if (!next) throw new SeasonOverError("the season is over"); // ponytail: no off-season mode
   return next.id;
 }
 

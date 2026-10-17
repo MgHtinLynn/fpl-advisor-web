@@ -222,6 +222,20 @@ describe("manager/state", () => {
     expect([out.status, await out.json()]).toEqual([503, unavailable]);
   });
 
+  it("refuses the off-season with 503 season_over, which is no server error to log", async () => {
+    coldKg();
+    const over = snapshot.gameweeks.map((g) => ({ ...g, finished: true, is_next: false })); // after GW38
+    answer = (u) => (u.pathname === "/rest/v1/gameweeks" ? reply(over) : undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await post();
+    coldKg(); // the next call reloads the season's KG
+    expect([res.status, await res.json()]).toEqual([
+      503,
+      { error: "The season is over — advice is back before next season's first deadline", code: "season_over" },
+    ]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it("answers 500 to an unexpected FPL shape and logs only the error, never the team ID", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const history = historyOf(PLAYED);

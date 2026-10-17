@@ -93,15 +93,29 @@ describe("POST /api/suggest", () => {
     expect(await res.json()).toEqual({ error: "Game data not available yet", code: "kg_unavailable" });
   });
 
-  it("answers 500 to an unexpected error and logs only the error, never the posted state", async () => {
-    // Off-season: every gameweek finished, none next.
+  it("refuses the off-season with 503 season_over, which is no server error to log", async () => {
+    // Every gameweek finished, none next.
     const over = buildKg({ ...snapshot, gameweeks: snapshot.gameweeks.map((g) => ({ ...g, finished: true, is_next: false })), newsFacts: [] });
     kgLoad.loadKg.mockResolvedValueOnce({ kg: over, ranAt: RAN_AT });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await post(7);
+    expect([res.status, await res.json()]).toEqual([
+      503,
+      { error: "The season is over — advice is back before next season's first deadline", code: "season_over" },
+    ]);
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it("answers 500 to an unexpected error and logs only the error, never the posted state", async () => {
+    vi.mocked(suggest).mockImplementationOnce(() => {
+      throw new TypeError("boom");
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await post(7);
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Something went wrong", code: "internal" });
-    expect(error.mock.calls).toEqual([["suggest failed:", "Error: the season is over"]]);
+    expect(error.mock.calls).toEqual([["suggest failed:", "TypeError: boom"]]);
     error.mockRestore();
   });
 

@@ -1,6 +1,6 @@
 // POST SuggestRequest → SuggestResponse (PLAN §6): rule-only candidates as dashboard cards. Never calls an
 // LLM. The body is the state from /api/manager/state (no team id) and is never logged.
-import { adviceGw } from "@/lib/advisor/state";
+import { adviceGw, SeasonOverError } from "@/lib/advisor/state";
 import { suggest } from "@/lib/advisor/suggest";
 import { KgUnavailableError, loadKg } from "@/lib/kg-load";
 import { suggestRequestSchema } from "@/lib/schemas/suggest";
@@ -26,6 +26,9 @@ export async function POST(request: Request) {
     return json(suggest(kg, body.data.state, ranAt));
   } catch (err) {
     if (err instanceof KgUnavailableError) return fail(503, "Game data not available yet", "kg_unavailable");
+    if (err instanceof SeasonOverError) {
+      return fail(503, "The season is over — advice is back before next season's first deadline", "season_over");
+    }
     console.error("suggest failed:", err instanceof Error ? `${err.name}: ${err.message}` : "unknown error");
     return fail(500, "Something went wrong", "internal");
   }

@@ -1,6 +1,6 @@
 // POST { teamId, pending } → ManagerState (PLAN §6). The team id lives only in this body and in the
 // server→FPL URLs: it is never logged, echoed or stored. Nothing here calls an LLM.
-import { buildManagerState, picksGws, squadPicksOf } from "@/lib/advisor/state";
+import { buildManagerState, picksGws, SeasonOverError, squadPicksOf } from "@/lib/advisor/state";
 import { FplBusyError, FplNotFoundError, fetchHistory, fetchPicks, fetchPriceAt, fetchTransfers } from "@/lib/fpl";
 import { KgUnavailableError, loadKg } from "@/lib/kg-load";
 import { managerStateRequestSchema } from "@/lib/schemas/manager";
@@ -54,6 +54,9 @@ export async function POST(request: Request) {
       return fail(503, "FPL is busy, try again", "fpl_busy");
     }
     if (err instanceof KgUnavailableError) return fail(503, "Game data not available yet", "kg_unavailable");
+    if (err instanceof SeasonOverError) {
+      return fail(503, "The season is over — advice is back before next season's first deadline", "season_over");
+    }
     // Only the error's name and message: the typed errors above never carry the URL or team id, and this
     // path is left with zod shape errors and bugs.
     console.error("manager/state failed:", err instanceof Error ? `${err.name}: ${err.message}` : "unknown error");

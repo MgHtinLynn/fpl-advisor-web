@@ -33,7 +33,7 @@ export function toLoadError(e: unknown): LoadError {
   const db = typeof e === "object" && e != null && !(e instanceof Error) && "message" in e;
   if (db && (e as { code?: unknown }).code !== "") return { status: 500, message: SERVER_ERROR };
   if (!(e instanceof HttpError)) return { status: 0, message: "Couldn’t reach the server. Check your connection." };
-  // 404 (no such team, or no picks yet) and 503 (FPL busy, game data not loaded) carry readable text from the route.
+  // 404 (no such team, or no picks yet) and 503 (FPL busy, game data not loaded, season over) carry readable text from the route.
   if (e.status === 404) return { status: 404, message: e.message || "Team not found — check your team ID" };
   if (e.status === 503) return { status: 503, message: e.message || "FPL is busy, try again" };
   return { status: e.status, message: SERVER_ERROR };

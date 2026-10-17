@@ -4,7 +4,7 @@ import type { FplHistory, FplPicks, FplTransfer } from "../fpl";
 import snapshot from "../fixtures/kg-snapshot.json";
 import { buildKg } from "../kg";
 import { chipsLeft, isChip } from "./chips";
-import { adviceGw, buildManagerState, freeTransfers, picksGws, sellingPrice, squadPicksOf, statusOf } from "./state";
+import { adviceGw, buildManagerState, freeTransfers, picksGws, SeasonOverError, sellingPrice, squadPicksOf, statusOf } from "./state";
 
 // Real KG of 15 Oct 2026 (GW1–6 finished, GW7 next); Haaland gets a +£0.6m season rise so the GW1 squad rule shows.
 const kg = buildKg({
@@ -348,7 +348,7 @@ describe("squad enrichment", () => {
       buildKg({ teams: [], players: [], fixtures: [], newsFacts: [], gameweeks: finished.map((f, i) => ({ id: i + 1, deadline: null, is_next: null, finished: f })) });
     expect(adviceGw(kg)).toBe(7);
     expect(adviceGw(season([true, false]))).toBe(2);
-    expect(() => adviceGw(season([true, true]))).toThrow("the season is over");
+    expect(() => adviceGw(season([true, true]))).toThrow(SeasonOverError);
   });
 
   it("moves on to the next gameweek once FPL's history has the one the KG still calls next", () => {
