@@ -232,6 +232,7 @@ it("says why a move is refused: a clash, or the 40-move cap captain moves don't 
   expect(canAddMove(forty, { label: "41 → 141", outId: 41, inId: 141, gw: 8 })).toBe(
     "You already have 40 pending transfer and chip moves.",
   );
+  expect(canAddMove(forty.slice(1), forty[0])).toBeNull(); // the 40th fits
   expect(canAddMove(forty, { label: "Captain: P13", gw: 8 })).toBeNull();
   expect(canAddMove([ab, ba], { label: "A → C", outId: 1, inId: 3, gw: 8 })).toBe(CLASH);
   expect(canAddMove([ab], { label: "B → C", outId: 2, inId: 3, gw: 8 })).toBeNull();
@@ -295,6 +296,8 @@ it("follows a decision across its gameweek's versions only", () => {
   const all = [fb("v1", "c:7", "accepted", "1"), fb("v2", "t:1>2", "rejected", "2", 4)];
   expect(feedbackFor(all, gw8, "c:7")).toBeUndefined();
   expect(feedbackFor(all, gw8, "t:1>2")).toEqual(fb("v2", "t:1>2", "rejected", "2", 4));
+  // Answers stored per version before 18 Oct 2026 can hold a card twice in a gameweek: the newest one counts.
+  expect(feedbackFor([...all, fb("v3", "t:1>2", "accepted", "3")], gw8, "t:1>2")?.decision).toBe("accepted");
 });
 
 it("keeps one answer per candidate in a gameweek, the newest last, whichever version it was given on", () => {

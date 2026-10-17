@@ -37,6 +37,18 @@ it("drops a superseded run: its signal aborts and its error never shows", async 
   expect(log).toEqual(["busy true", "busy true", "ok", "busy false"]);
 });
 
+it("keeps the live run's error up when a superseded run succeeds after it", async () => {
+  const { log, r } = recorder();
+  const a = deferred();
+  const first = r.run(a.work);
+  await r.run(async () => {
+    throw new Error("FPL busy");
+  });
+  a.d.resolve();
+  await first;
+  expect(log).toEqual(["busy true", "busy true", "fail: FPL busy", "busy false"]);
+});
+
 it("shows the live run's error, and clears it only when a later run succeeds", async () => {
   const { log, r } = recorder();
   await r.run(async () => {
