@@ -3,6 +3,7 @@ import type { CaptainSuggestion, ChipSuggestion, SuggestResponse, TransferSugges
 import {
   cardPlayerIds,
   clashes,
+  recheckWindow,
   playerNames,
   rechecksFromChanges,
   rechecksOf,
@@ -96,4 +97,11 @@ it("keys a suggestion by the transfer and chip moves it was built for, and refus
   expect(clashes([ab], { label: "D → B", outId: 4, inId: 2 })).toBe(true);
   expect(clashes([ab], { label: "B → C", outId: 2, inId: 3 })).toBe(false);
   expect(clashes([ab], ab)).toBe(true);
+});
+
+it("re-checks changes between the previous version's data and the new one's, never for a re-rank", () => {
+  const prev = { createdAt: "2026-10-16T08:00:00Z" };
+  expect(recheckWindow(undefined, "2026-10-16T09:00:00Z")).toBeNull();
+  expect(recheckWindow(prev, prev.createdAt)).toBeNull();
+  expect(recheckWindow(prev, "2026-10-16T09:00:00Z")).toEqual({ from: prev.createdAt, to: "2026-10-16T09:00:00Z" });
 });

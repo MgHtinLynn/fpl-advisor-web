@@ -218,6 +218,17 @@ describe("rankWithLlm", () => {
     expect(JSON.parse(String(fetch.mock.calls[1][1]?.body)).model).toBe(FALLBACK_MODEL);
   });
 
+  it("does not retry a call aborted because the run was superseded or the AI disconnected", async () => {
+    const ac = new AbortController();
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => {
+      ac.abort();
+      return new Response("busy", { status: 503 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    expect(await rankWithLlm(resp, state, conn, undefined, ac.signal)).toMatchObject({ mode: "rule-only" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("falls back to rules when the lite model is overloaded too", async () => {
     vi.stubGlobal("fetch", async () => new Response("busy", { status: 503 }));
     const r = await rankWithLlm(resp, state, conn);

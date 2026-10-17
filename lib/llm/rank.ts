@@ -154,6 +154,8 @@ export async function rankWithLlm(
   state: ManagerState,
   conn: AiConnection,
   goal?: Goal,
+  /** Aborted when the run is superseded or the AI is disconnected: no retry then. */
+  signal?: AbortSignal,
 ): Promise<Ranking> {
   try {
     const n = Math.min(3, resp.cards.transfers.length);
@@ -169,6 +171,7 @@ export async function rankWithLlm(
         conn: { ...conn, model },
         messages,
         responseFormat: { type: "json_schema", json_schema: { name: "fpl_ranking", strict: true, schema } },
+        signal,
       });
     let model = conn.model;
     let content: string;
@@ -176,7 +179,7 @@ export async function rankWithLlm(
       content = await ask(model);
     } catch (err) {
       // Overloaded (503) or too slow: one retry on the fast lite model before falling back to rules.
-      if (!(err instanceof AiUnavailableError) || model === FALLBACK_MODEL) throw err;
+      if (!(err instanceof AiUnavailableError) || model === FALLBACK_MODEL || signal?.aborted) throw err;
       model = FALLBACK_MODEL;
       content = await ask(model);
     }

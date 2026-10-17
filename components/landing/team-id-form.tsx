@@ -31,11 +31,12 @@ export function TeamIdForm() {
     }
     try {
       // Suggestions, decisions, pending moves and chat belong to the saved team, so a different team starts clean.
+      // The new id goes in first, so a dashboard run still in flight for the old team stops writing (its save()).
       const prev = await store.get<string>("teamId");
+      await store.set("teamId", id);
       if (prev && prev !== id) {
         await Promise.all((["pending", "suggestions", "feedback", "chat"] as const).map((k) => store.del(k)));
       }
-      await store.set("teamId", id);
     } catch {
       setBlocked(true);
       return;

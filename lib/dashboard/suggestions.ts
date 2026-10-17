@@ -60,6 +60,11 @@ export function toSuggestion(
   };
 }
 
+/** The `changes` window a new version must re-check: after the previous version's data, up to its own. null for a
+ *  first version or a re-rank of the same data. */
+export const recheckWindow = (prev: Pick<Suggestion, "createdAt"> | undefined, createdAt: string) =>
+  prev && createdAt > prev.createdAt ? { from: prev.createdAt, to: createdAt } : null;
+
 export type Recheck = NonNullable<SuggestionBase["recheck"]>;
 export type Change = Pick<Row<"changes">, "player_id" | "collected_at" | "field" | "old_value" | "new_value">;
 

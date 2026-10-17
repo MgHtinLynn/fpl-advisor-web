@@ -21,6 +21,7 @@ import type {
 import {
   cardsOf,
   clashes,
+  recheckWindow,
   movesKey,
   playerNames,
   rechecksFromChanges,
@@ -159,11 +160,14 @@ export function Dashboard() {
   const run = useRef(0);
   // Retry re-runs what failed: after a failed pending re-run, a fresh load would show the older stored version as is.
   const lastWork = useRef<Work | null>(null);
+  const aborter = useRef<AbortController | null>(null); // the live run's Gemini call
 
   /** Runs async work; when a newer run starts (another pending change, a retry), this one's results are dropped.
    *  An error stays up until a run succeeds, so a focused Retry button is not pulled out from under the user. */
   async function task(work: Work) {
     lastWork.current = work;
+    aborter.current?.abort(); // a superseded run's Gemini call stops (and is not retried)
+    aborter.current = new AbortController();
     const id = ++run.current;
     const live = () => id === run.current;
     setBusy(true);
@@ -180,6 +184,29 @@ export function Dashboard() {
   const fetchState = (p: PendingMove[]) =>
     post<ManagerState>("/api/manager/state", { teamId: teamId.current, pending: serverMoves(p) } satisfies ManagerStateRequest);
 
+  /** Writes only while the team that started the run is still the saved one: after Delete all or a team change,
+   *  a run still in flight must not write the old team's data back.
+   *  ponytail: check then write is two IndexedDB transactions, a few ms of race. */
+  const save = async (key: StoreKey, value: unknown) => {
+    if ((await read<string>("teamId")) === teamId.current) await write(key, value);
+  };
+
+  /** Re-check notes for changes between the previous version's data and this one's, whatever started the run (a
+   *  pending or connection run can replace a reconsideration). Best effort: a failed read adds none. */
+  async function changesSince(prev: Suggestion | undefined, createdAt: string, ctx: Ctx) {
+    const w = recheckWindow(prev, createdAt);
+    if (!w || !prev || !supabase || !prev.playerIds.length) return new Map<number, Recheck>();
+    const { data } = await supabase
+      .from("changes")
+      .select("player_id, collected_at, field, old_value, new_value")
+      .in("player_id", prev.playerIds)
+      .gt("collected_at", w.from)
+      .lte("collected_at", w.to)
+      .order("collected_at");
+    const names = playerNames(ctx.st.squad, [...ctx.pending, ...cardsOf(prev).flatMap((c) => c.move ?? [])]);
+    return rechecksFromChanges(data ?? [], names);
+  }
+
   /** Ranks with the user's AI (or by rules), appends the version to the store (old ones stay for History), shows it. */
   async function publish(
     r: SuggestResponse,
@@ -188,12 +215,16 @@ export function Dashboard() {
     live: () => boolean,
     rechecks = new Map<number, Recheck>(),
   ) {
-    const ranked = ctx.conn ? await rankWithLlm(r, ctx.st, ctx.conn, ctx.goal ?? undefined) : ruleOnly(r);
+    const signal = aborter.current?.signal; // this run's: read before the first await
+    const ranked = ctx.conn ? await rankWithLlm(r, ctx.st, ctx.conn, ctx.goal ?? undefined, signal) : ruleOnly(r);
     if (!live()) return;
-    const s = withRechecks(toSuggestion(r, ranked, trigger, ctx.pending), rechecks);
+    const stored = (await read<Suggestion[]>("suggestions")) ?? [];
+    const fresh = await changesSince(stored.findLast((x) => x.gw === r.gw), r.createdAt, ctx);
+    if (!live()) return;
+    const s = withRechecks(toSuggestion(r, ranked, trigger, ctx.pending), new Map([...fresh, ...rechecks]));
     setRankError(ranked.error);
     setAll((prev) => [...prev, s]);
-    await write("suggestions", [...((await read<Suggestion[]>("suggestions")) ?? []), s]);
+    await save("suggestions", [...stored, s]);
   }
 
   async function suggest(ctx: Ctx, trigger: Trigger, live: () => boolean, rechecks?: Map<number, Recheck>) {
@@ -238,7 +269,7 @@ export function Dashboard() {
       const current = p.filter((m) => (m.gw ?? 0) >= st.gw);
       if (current.length < p.length) {
         p = current;
-        await write("pending", p);
+        await save("pending", p);
         st = await fetchState(p);
       }
       if (!live()) return;
@@ -269,7 +300,7 @@ export function Dashboard() {
 
   function changePending(next: PendingMove[]) {
     setPending(next);
-    void write("pending", next);
+    void save("pending", next);
     // The state route overlays transfers and chips, so a captain move leaves the squad (and the cards) as they are.
     if (movesKey(next) === movesKey(pending)) return;
     lastResp.current = null; // that answer was for the old squad
@@ -339,7 +370,7 @@ export function Dashboard() {
       at: new Date().toISOString(),
     });
     setFeedback(next);
-    void write("feedback", next);
+    void save("feedback", next);
   }
 
   // A decision follows its candidate across this gameweek's versions, so a re-run keeps what you decided.
@@ -415,7 +446,7 @@ export function Dashboard() {
                 goal={goal}
                 onAnswer={(g) => {
                   setGoal(g);
-                  void write("goal", g);
+                  void save("goal", g);
                 }}
               />
             ) : null}
