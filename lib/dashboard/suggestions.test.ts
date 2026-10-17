@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import type { CaptainSuggestion, ChipSuggestion, SuggestResponse, TransferSuggestion } from "@/lib/contracts";
 import {
   cardPlayerIds,
+  clashes,
   playerNames,
   rechecksFromChanges,
   rechecksOf,
@@ -85,4 +86,14 @@ it("puts a note for a player no card involves any more on the top card, and keep
   expect(withRechecks({ ...roll, transfers: [transfer(9, 109)] }, rechecksOf(roll)).transfers[0].recheck?.why).toBe(
     "Player 999: injured",
   );
+});
+
+it("keys a suggestion by the transfer and chip moves it was built for, and refuses clashing moves", () => {
+  const ab = { label: "A → B", outId: 1, inId: 2 };
+  const s = toSuggestion(resp, ruleOnly(resp), "pending", [{ label: "Captain: X" }, ab, { label: "Play Wildcard", chip: "wildcard" }]);
+  expect(s.pendingKey).toBe("A → B|Play Wildcard"); // a captain move changes neither squad nor cards
+  expect(clashes([ab], { label: "A → C", outId: 1, inId: 3 })).toBe(true);
+  expect(clashes([ab], { label: "D → B", outId: 4, inId: 2 })).toBe(true);
+  expect(clashes([ab], { label: "B → C", outId: 2, inId: 3 })).toBe(false);
+  expect(clashes([ab], ab)).toBe(true);
 });

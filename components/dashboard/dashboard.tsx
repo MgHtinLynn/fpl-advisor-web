@@ -20,11 +20,13 @@ import type {
 } from "@/lib/contracts";
 import {
   cardsOf,
+  clashes,
   movesKey,
   playerNames,
   rechecksFromChanges,
   rechecksOf,
   sameMove,
+  serverMoves,
   toSuggestion,
   upsertFeedback,
   withRechecks,
@@ -32,6 +34,7 @@ import {
 } from "@/lib/dashboard/suggestions";
 import { getAiConnection } from "@/lib/llm/connection";
 import { rankWithLlm, ruleOnly } from "@/lib/llm/rank";
+import { MAX_PENDING } from "@/lib/schemas/manager";
 import { store, type StoreKey } from "@/lib/store";
 import { supabase } from "@/lib/supabase";
 import { CaptainCard } from "./captain-card";
@@ -97,6 +100,9 @@ function modeLine(s: Suggestion, connected: boolean, error?: string) {
   if (error) return `Ranked by rules · ${error}`;
   return connected ? "Ranked by rules" : "Ranked by rules · connect your Gemini key for explanations";
 }
+
+/** The gameweek a move made now is for: the next one once the state's deadline has passed. */
+const moveGw = (st: ManagerState) => (Date.now() >= Date.parse(st.deadline) ? Math.min(38, st.gw + 1) : st.gw);
 
 const PULSE = "rounded-xl border bg-card motion-safe:animate-pulse";
 
@@ -172,7 +178,7 @@ export function Dashboard() {
   }
 
   const fetchState = (p: PendingMove[]) =>
-    post<ManagerState>("/api/manager/state", { teamId: teamId.current, pending: p } satisfies ManagerStateRequest);
+    post<ManagerState>("/api/manager/state", { teamId: teamId.current, pending: serverMoves(p) } satisfies ManagerStateRequest);
 
   /** Ranks with the user's AI (or by rules), appends the version to the store (old ones stay for History), shows it. */
   async function publish(
@@ -249,6 +255,8 @@ export function Dashboard() {
       // or it fell back to rules while a key is connected (Gemini was busy, or the key came mid-run).
       // ponytail: a key that keeps failing re-ranks, and stores a version, on every load.
       if (!latest) await suggest(ctx, "initial", live);
+      // Built for other pending moves (a pending re-run was interrupted): its cards are for another squad.
+      else if ((latest.pendingKey ?? "") !== movesKey(p)) await suggest(ctx, "pending", live);
       else if (c && latest.mode === "rule-only" && !latest.llmCheckFailed) {
         await suggest(ctx, latest.trigger, live, rechecksOf(latest));
       } else await reconsider(latest, ctx, live);
@@ -352,8 +360,17 @@ export function Dashboard() {
     else setRatings((all) => ({ ...all, [card.id]: n }));
   }
 
+  /** Adds a move unless it repeats or clashes with a pending one, or the cap is reached. A tab left open past the
+   *  deadline stamps it with the next gameweek, so the next load keeps it.
+   *  ponytail: the clash rule also refuses the rare A → B, B → A, A → C chain (Undo first); the gw guess is one
+   *  behind across two deadlines. */
+  function addMove(move: PendingMove) {
+    if (!state || clashes(pending, move) || serverMoves([...pending, move]).length > MAX_PENDING) return;
+    changePending([...pending, { ...move, gw: moveGw(state) }]);
+  }
+
   function markMade(card: SuggestionBase) {
-    if (card.move && state) changePending([...pending, { ...card.move, gw: state.gw }]);
+    if (card.move) addMove(card.move);
   }
 
   function ask(card: SuggestionBase) {
@@ -430,7 +447,7 @@ export function Dashboard() {
               pending={pending}
               squad={state.squad}
               onUndo={(label) => changePending(pending.filter((m) => m.label !== label))}
-              onAdd={(move) => changePending([...pending, { ...move, gw: state.gw }])}
+              onAdd={addMove}
             />
             <SquadTable players={state.squad} gws={state.gws} />
             <FdrLegend />

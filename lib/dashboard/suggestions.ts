@@ -55,6 +55,7 @@ export function toSuggestion(
     llmCheckFailed: r.llmCheckFailed,
     ...cards,
     playerIds: [...new Set([...cardsOf(cards).flatMap(cardPlayerIds), ...moveIds(pending)])],
+    pendingKey: movesKey(pending),
     model: r.model,
   };
 }
@@ -147,6 +148,13 @@ export const movesKey = (ms: PendingMove[]) =>
 
 export const sameMove = (a: PendingMove, b: PendingMove) =>
   a.label === b.label || (a.outId != null && a.outId === b.outId && a.inId === b.inId);
+
+/** True when `move` repeats a pending one, or sells or buys a player a pending transfer already sells or buys.
+ *  Chains (A → B, then B → C) still pass. */
+export const clashes = (pending: PendingMove[], move: PendingMove) =>
+  pending.some(
+    (m) => sameMove(m, move) || (move.outId != null && move.inId != null && (m.outId === move.outId || m.inId === move.inId)),
+  );
 
 /** One entry per (suggestion, candidate); the newest answer wins. */
 export const upsertFeedback = (all: Feedback[], f: Feedback) => [

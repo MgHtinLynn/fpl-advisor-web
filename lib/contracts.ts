@@ -183,6 +183,8 @@ export type Suggestion = {
   chip: ChipSuggestion | null;
   /** Player ids in these cards plus pending moves — reconsideration watches their `changes` rows. */
   playerIds: number[];
+  /** movesKey of the pending moves the cards were built for (missing on versions stored before 17 Oct 2026). */
+  pendingKey?: string;
   model?: string;
 };
 
