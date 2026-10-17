@@ -47,7 +47,7 @@ const RULES = {
     "Each chip can be played once per half: Gameweeks 1–19 (Wildcard and Free Hit from Gameweek 2) and 20–38. A first-half chip not played by the Gameweek 19 deadline is lost.",
 };
 const EST_META =
-  "FPL ep_next, shrunk toward the position average for players with few minutes, × fixture difficulty × chance of playing (our estimate)";
+  "FPL ep_next (already includes FPL's chance of playing), shrunk toward the position average for players with few minutes, × fixture difficulty (our estimate)";
 const FX_META = "Knowledge graph · player → team → fixtures";
 
 const money = (n: number) => `£${n.toFixed(1)}m`;
@@ -157,7 +157,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
       evidence: [
         ev(
           "Exp. points",
-          `${buy.name} ${c.estIn.toFixed(1)} vs ${out.name} ${c.estOut.toFixed(1)} over the next 3 GWs${c.hit ? ", minus a 4-point hit" : ""}.`,
+          `${buy.name} ${c.estIn.toFixed(1)} vs ${out.name} ${c.estOut.toFixed(1)} over the next 3 GWs${c.hit ? ", minus a 4-point hit" : ""}${c.replaces ? `; ${out.name} is on your bench, so ${buy.name} would start instead of ${c.replaces.name} (${c.replaces.est.toFixed(1)})` : ""}.`,
           EST_META,
           player(buy),
         ),

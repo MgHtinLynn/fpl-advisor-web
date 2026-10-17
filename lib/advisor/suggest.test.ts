@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SuggestResponse } from "../contracts";
 import type { Row } from "../database.types";
 import { buildKg } from "../kg";
-import { context, POS, shrunkEp, type AdvisorPlayer, type AdvisorState } from "./candidates";
+import { context, est, POS, shrunkEp, transfers, type AdvisorPlayer, type AdvisorState } from "./candidates";
 import { confidence, confidenceLabel } from "./confidence";
 import { suggest } from "./suggest";
 
@@ -68,6 +68,7 @@ const row = (id: number, position: number, team_id: number, now_cost: number, ep
 
 const HAMSTRING = "Hamstring injury - 50% chance of playing";
 // [id, position, club, cost, ep_next, slot]. Clubs 1, 2 and 3 are full (3 players each). 1-4-4-2.
+// FPL's ep_next already includes chance of playing: P9 (50%, form 5) has 2.5.
 const SQUAD_SPEC = [
   [1, 1, 1, 50, 4, 1],
   [2, 1, 2, 40, 2, 12],
@@ -77,7 +78,7 @@ const SQUAD_SPEC = [
   [6, 2, 4, 45, 3, 5],
   [7, 2, 5, 40, 2, 13],
   [8, 3, 2, 80, 6, 6],
-  [9, 3, 3, 75, 5, 7],
+  [9, 3, 3, 75, 2.5, 7],
   [10, 3, 4, 65, 5, 8],
   [11, 3, 5, 60, 4.5, 9],
   [12, 3, 6, 50, 3, 14],
@@ -108,7 +109,7 @@ const FREE = [
   row(102, 3, 4, 72, 6.5), // exactly P9's selling price
   row(103, 3, 5, 73, 9), // fits P9's £7.5m price but not his £7.2m selling price
   row(104, 3, 6, 60, 8, { status: "i", chance_next: 0 }),
-  row(105, 3, 6, 60, 5.5, { status: "d", chance_next: 75 }),
+  row(105, 3, 6, 60, 4.1, { status: "d", chance_next: 75 }), // form 5.5 × 75%
   row(106, 3, 6, 55, 6, { status: "d", chance_next: 50 }),
   row(107, 4, 4, 140, 10), // nobody can afford him
   row(108, 2, 5, 45, 5),
@@ -167,7 +168,7 @@ describe("transfers", () => {
       kind: "Transfer",
       sell: { name: "P9", meta: "CCC · Midfielder · sell for £7.2m" },
       buy: { name: "P102", meta: "DDD · Midfielder · £7.2m" },
-      gain: "+12.0", // 6.5 × 3 − 5 × 0.5 × 3
+      gain: "+12.0", // 6.5 × 3 − 2.5 × 3
       gainLabel: "estimated points over next 3 GWs",
       bankAfter: 0,
       ftAfter: 1, // next gameweek's, like the roll card
@@ -197,6 +198,24 @@ describe("transfers", () => {
     });
     expect(res.cards.transfers.find((c) => c.id === "roll")?.move).toBeUndefined();
     expect(run({ freeTransfers: 5 }).cards.transfers.find((c) => c.id === "roll")?.ftAfter).toBe(5);
+  });
+
+  it("counts chance of playing once (FPL's ep_next already includes it); out is 0", () => {
+    const fx3 = [[{ opp: "AAA", home: true, fdr: 3 as const }]];
+    expect(est(3.8, 0.75, fx3, 0, 1)).toBeCloseTo(3.8);
+    expect(est(3.8, 0, fx3, 0, 1)).toBe(0);
+  });
+
+  it("scores a bench sale against the weakest starter in his position, since bench points don't count", () => {
+    // Bench GK P2 (2 × 3) and starting GK P1 (4 × 3) → P109 (4.5 × 3): either way P109 only replaces P1's points.
+    const keepers = SQUAD.filter((p) => p.pos === "GK"); // only GK sales, so the top-15 cut keeps both
+    const state: AdvisorState = { gw: 7, bank: 1, freeTransfers: 1, chipsLeft: [], squad: keepers };
+    const kg = buildKg({ teams, players: [...squadRows, ...FREE], fixtures: ROUND, gameweeks, newsFacts: [] });
+    const gain = (out: number) => transfers(context(kg, state)).find((c) => c.out.id === out && c.buy.id === 109)?.gain;
+    expect(gain(2)).toBeCloseTo(1.5);
+    expect(gain(1)).toBeCloseTo(1.5);
+    const card = run({ bank: 1, squad: keepers }).cards.transfers.find((c) => c.id === "t:2>109")!;
+    expect(card.evidence[0].text).toContain("P2 is on your bench, so P109 would start instead of P1 (12.0)");
   });
 
   it("sells 3 different players in the top 3 when one sale dominates; the rest keep score order", () => {
@@ -244,7 +263,7 @@ describe("small samples", () => {
       text: "P102 has played only 180 minutes, so FPL's 6.5 is treated as about 3.8 (position average 2.0).",
       factId: "pl:102",
     });
-    expect(card.score).toBeCloseTo(3.8 * 3 - 7.5); // P9: 5 × 0.5 × 3
+    expect(card.score).toBeCloseTo(3.8 * 3 - 7.5); // P9: 2.5 × 3
     expect(few.facts.find((f) => f.id === "pl:102")?.text).toContain("; 180 minutes played; expected points next gameweek 6.5");
     const regular = run({}, ROUND, players(400)).cards.transfers.find((c) => c.id === "t:9>102")!;
     expect(regular.evidence.some((e) => e.src === "Sample size")).toBe(false);

@@ -29,16 +29,18 @@ export const REGULAR = 360;
 export const avail = (out: boolean, chance: number | null) => (out ? 0 : chance == null ? 1 : chance / 100);
 const availOf = (p: AdvisorPlayer) => avail(p.status === "out", p.chance);
 
-// ponytail: ep_next is FPL's estimate for the whole NEXT gameweek (both matches of a double, 0 in a blank);
-// spreading it per match over later gameweeks, scaled by difficulty and today's chance of playing, is a
-// heuristic. A club that blanks next gameweek leaves its players at 0 for every gameweek (they look like
+// ponytail: ep_next is FPL's estimate for the whole NEXT gameweek (both matches of a double, 0 in a blank), and
+// it already includes FPL's chance of playing (ep_next = form × chance / 100). Spreading it per match over later
+// gameweeks, scaled by difficulty, is a heuristic (slightly pessimistic for a player recovering from a knock). A club that blanks next gameweek leaves its players at 0 for every gameweek (they look like
 // sells, never buys); load player_snapshots' last ep_next before the blank when blank weeks come, or swap in
 // a per-fixture points model if the replay shows it misleads.
-/** Estimated points over slots [from, to) (slots[0] = the gameweek ep_next is for): every fixture counts, a blank adds 0. */
+/** Estimated points over slots [from, to) (slots[0] = the gameweek ep_next is for): every fixture counts, a blank adds 0.
+ *  chance only gates: 0 (out) gives 0; otherwise ep_next has already applied it. */
 export function est(epNext: number, chance: number, slots: Fixture[][], from = 0, to = slots.length) {
+  if (!chance) return 0;
   const perMatch = epNext / Math.max(1, slots[0]?.length ?? 1);
   let sum = 0;
-  for (let i = from; i < to && i < slots.length; i++) for (const f of slots[i]) sum += perMatch * FDR_FACTOR[f.fdr] * chance;
+  for (let i = from; i < to && i < slots.length; i++) for (const f of slots[i]) sum += perMatch * FDR_FACTOR[f.fdr];
   return sum;
 }
 
@@ -91,7 +93,9 @@ export type TransferCandidate = {
   buy: KgPlayer;
   estOut: number;
   estIn: number;
-  /** estIn − estOut − hit, over the next 3 gameweeks. */
+  /** Set when `out` is on the bench: the weakest starter in his position, whom the buy would replace in the team. */
+  replaces?: { name: string; est: number };
+  /** estIn − max(estOut, replaces.est) − hit, over the next 3 gameweeks. */
   gain: number;
   hit: number;
   /** £m */
@@ -125,18 +129,29 @@ export function transfers(ctx: Ctx): TransferCandidate[] {
 
   const bank = Math.round(state.bank * 10); // tenths, like now_cost
   const hit = state.freeTransfers > 0 ? 0 : 4;
+  const est3 = (p: AdvisorPlayer) => est(epOf(ctx, p), availOf(p), slotsOf(ctx, p.teamId), 0, 3);
+  // A bench player's points don't count, so a buy for him only adds what he beats the weakest starter in his
+  // position by. ponytail: same-position comparison, a lower bound; make it formation-aware if the replay misses gains.
+  const weakest: Partial<Record<Pos, { name: string; est: number }>> = {};
+  for (const p of state.squad) {
+    const e = est3(p);
+    if (p.slot <= 11 && e < (weakest[p.pos]?.est ?? Infinity)) weakest[p.pos] = { name: p.name, est: e };
+  }
   const kept: TransferCandidate[] = [];
   for (const out of state.squad) {
     const sell = Math.round(out.sell * 10);
-    const estOut = est(epOf(ctx, out), availOf(out), slotsOf(ctx, out.teamId), 0, 3);
+    const estOut = est3(out);
+    const w = out.slot > 11 ? weakest[out.pos] : undefined;
+    const replaces = w && w.est > estOut ? w : undefined;
+    const base = replaces?.est ?? estOut;
     const best: TransferCandidate[] = [];
     for (const c of pool[out.pos]) {
       if (c.cost > bank + sell) continue;
       const clubAfter = (perClub.get(c.team) ?? 0) + (c.team === out.teamId ? 0 : 1);
       if (clubAfter > 3) continue;
-      const gain = c.est - estOut - hit;
+      const gain = c.est - base - hit;
       if (best.length === PER_OUT && gain <= best[PER_OUT - 1].gain) continue;
-      best.push({ out, buy: c.row, estOut, estIn: c.est, gain, hit, bankAfter: (bank + sell - c.cost) / 10, clubAfter });
+      best.push({ out, buy: c.row, estOut, estIn: c.est, replaces, gain, hit, bankAfter: (bank + sell - c.cost) / 10, clubAfter });
       best.sort((a, b) => b.gain - a.gain);
       if (best.length > PER_OUT) best.pop();
     }
