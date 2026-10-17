@@ -15,7 +15,7 @@ export default defineConfig({
       exclude: ["**/*.test.ts", "lib/database.types.ts", "lib/fixtures/**"],
       reporter: ["text", "json-summary"],
       // Set to the measured floor: raise it when coverage goes up, never lower it.
-      thresholds: { lines: 92, branches: 81, functions: 91, statements: 91 },
+      thresholds: { lines: 97, branches: 93, functions: 98, statements: 97 },
     },
   },
 });
