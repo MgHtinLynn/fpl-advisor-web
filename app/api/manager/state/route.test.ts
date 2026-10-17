@@ -1,5 +1,5 @@
 // Subrequests of one state call at GW38 (Workers Free allows 50), worst case: a manager who joined in GW2 and
-// never made a transfer (15 element-summary calls), on a cold KG cache (6 Supabase queries). fetch is stubbed.
+// never made a transfer (15 element-summary calls), on a cold KG cache (7 Supabase queries). fetch is stubbed.
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { ManagerState } from "@/lib/contracts";
 import snapshot from "@/lib/fixtures/kg-snapshot.json";
@@ -23,6 +23,7 @@ const tables: Record<string, unknown[]> = {
   fixtures: snapshot.fixtures,
   gameweeks: snapshot.gameweeks.map((g) => ({ ...g, finished: g.id < 38, is_next: g.id === 38 })),
   news_facts: [],
+  player_recent_apps: [],
 };
 
 const urls: string[] = [];
@@ -74,20 +75,20 @@ beforeAll(async () => {
 });
 
 describe("manager/state at GW38", () => {
-  it("makes 28 subrequests: 22 FPL (5 picks) + 6 Supabase", () => {
+  it("makes 29 subrequests: 22 FPL (5 picks) + 7 Supabase", () => {
     const fpl = urls.filter((u) => u.startsWith("https://fantasy.premierleague.com/"));
     expect(fpl.filter((u) => u.includes("/picks/"))).toHaveLength(5);
     expect(fpl.filter((u) => u.includes("element-summary"))).toHaveLength(15);
     expect(maxInFlight).toBeLessThanOrEqual(5); // Workers allow 6 open connections
     expect(fpl).toHaveLength(22);
-    expect(urls).toHaveLength(28);
+    expect(urls).toHaveLength(29);
     expect(state.past).toHaveLength(36);
     expect(state.past.filter((p) => p.captainId != null).map((p) => p.gw)).toEqual([33, 34, 35, 36, 37]);
   });
 
   it("selects named columns and reads news_facts newest first, capped at PostgREST's 1,000 rows", () => {
     const db = urls.filter((u) => u.includes("/rest/v1/")).map((u) => new URL(u));
-    expect(db).toHaveLength(6);
+    expect(db).toHaveLength(7);
     for (const u of db) expect(u.searchParams.get("select")).not.toContain("*");
     const news = db.find((u) => u.pathname.endsWith("/news_facts"))!;
     expect(news.searchParams.get("order")).toBe("id.desc");

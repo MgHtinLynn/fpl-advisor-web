@@ -17,8 +17,10 @@ import {
   avail,
   captains,
   chips,
+  comeback,
   context,
   REGULAR,
+  RELATIVE_FDR,
   shrunkEp,
   slotsOf,
   transfers,
@@ -46,14 +48,17 @@ const RULES = {
   "rule:chip-window":
     "Each chip can be played once per half: Gameweeks 1–19 (Wildcard and Free Hit from Gameweek 2) and 20–38. A first-half chip not played by the Gameweek 19 deadline is lost.",
 };
-const EST_META =
-  "FPL ep_next (already includes FPL's chance of playing), shrunk toward the position average for players with few minutes, × fixture difficulty (our estimate)";
+const EST_META = `FPL ep_next (its chance of playing counts for next gameweek only), shrunk toward the position average for players with few minutes, × fixture difficulty${RELATIVE_FDR ? " relative to the club's last 4 matches" : ""} (our estimate)`;
+const RA_META = "FPL gameweek points · last 8 finished gameweeks";
 const FX_META = "Knowledge graph · player → team → fixtures";
 
 const money = (n: number) => `£${n.toFixed(1)}m`;
 const signed = (n: number) => `${n >= 0 ? "+" : ""}${n.toFixed(1)}`;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "2026-10-24" → "24 Oct", like FPL's news (not toLocaleDateString: ICU builds differ, en-GB gives "Sept"). */
+const day = (date: string) => `${Number(date.slice(8, 10))} ${MONTHS[Number(date.slice(5, 7)) - 1]}`;
 const fmtSlot = (slot: Fixture[] = []) =>
   slot.length ? slot.map((f) => `${f.opp} (${f.home ? "H" : "A"}) ${f.fdr}`).join(" + ") : "no match";
 const fmtSlots = (slots: Fixture[][], n: number) => slots.slice(0, n).map(fmtSlot).join(" · ") || "no fixtures";
@@ -91,7 +96,27 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
     if (!nf) return [];
     const text = `${p.name}: “${nf.source_text}”`;
     const meta = `${nf.method === "rule" ? `Rule extractor · ${nf.kind}` : "Not parsed by the rules"}${nf.expected_return ? ` · expected back ${nf.expected_return}` : ""}`;
-    return [ev("News", text, meta, add(nf.fact, "News", text, meta))];
+    const id = add(nf.fact, "News", text, meta);
+    // An out player with a return date counts again from the first deadline after it (candidates.ts comeback).
+    const back = comeback(ctx, p);
+    if (!back) return [ev("News", text, meta, id)];
+    const missed = back.slot > 1 ? `GW${gw}–${gw + back.slot - 1}` : `GW${gw}`;
+    return [
+      ev("News", text, meta, id),
+      ev(
+        "Return",
+        `Expected back ${day(back.date)} (news) — misses ${missed}, counts from GW${gw + back.slot} at about ${back.ep.toFixed(1)} a match.`,
+        "Points per appearance over the last 8 finished gameweeks, shrunk toward the position average (our estimate)",
+        id,
+      ),
+    ];
+  };
+  // "Played 5 of the last 8": how often the player gets on the pitch, which ep_next alone hides.
+  const games = (p: Shown, src: string) => {
+    const r = kg.recent.get(p.id);
+    if (!r) return [];
+    const text = `${p.name} played ${r.apps} of the last ${plural(r.n_gws, "gameweek")} (${r.full_apps} for 60+ min).`;
+    return [ev(src, text, RA_META, add(r.fact, "FPL", text, RA_META))];
   };
   // FPL's ep_next for a player with few minutes rests on a small sample; say what the estimate used instead (only when it was lowered).
   const sample = (p: Shown) => {
@@ -171,8 +196,10 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
           player(buy),
         ),
         ...sample(buy),
+        ...games(buy, "Games"),
         ev("Availability", `${out.name}: ${statusText(out)}.`, "FPL status", player(out)),
         ...news(out),
+        ...games(out, "Games (sold)"),
         ev(
           "Fixtures",
           `${buy.name} next 3: ${fmtSlots(inSlots, 3)}. ${out.name} next 3: ${fmtSlots(slotsOf(ctx, out.teamId), 3)}.`,
@@ -286,6 +313,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
           player(p),
         ),
         ...sample(p),
+        ...games(p, "Games"),
         ev(
           "Fixtures",
           `${p.name}: ${fmtSlot(slot)}.${slot.length > 1 ? " Two matches this gameweek." : ""}`,

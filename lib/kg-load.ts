@@ -31,13 +31,13 @@ export async function loadKg(): Promise<{ kg: Kg; ranAt: string }> {
   const ranAt = run.data.ran_at;
   if (cache?.ranAt === ranAt) return cache;
 
-  // PostgREST returns at most 1,000 rows per query and drops the rest without an error. players (~800 by
-  // January), fixtures (380), teams and gameweeks stay under it; news_facts grows all season, so it is read
-  // newest first and capped at that size.
+  // PostgREST returns at most 1,000 rows per query and drops the rest without an error. players and
+  // player_recent_apps (~800 by January), fixtures (380), teams and gameweeks stay under it; news_facts grows
+  // all season, so it is read newest first and capped at that size.
   // ponytail: a note older than the newest 1,000 facts (about 6 weeks at Oct's ~22 new notes a day) loses its
   // kind and return date but keeps its text (players.news). Add a current-news view in the collector repo
   // (news_facts joined to players on player_id and news = source_text) and select from it if that bites.
-  const [teams, players, fixtures, gameweeks, newsFacts] = await Promise.all([
+  const [teams, players, fixtures, gameweeks, newsFacts, recentApps] = await Promise.all([
     db.from("teams").select("id,short_name"),
     db
       .from("players")
@@ -49,8 +49,9 @@ export async function loadKg(): Promise<{ kg: Kg; ranAt: string }> {
       .select("id,player_id,source_text,kind,expected_return,method")
       .order("id", { ascending: false })
       .limit(1000),
+    db.from("player_recent_apps").select("player_id,n_gws,apps,full_apps,minutes,points"),
   ]);
-  for (const r of [teams, players, fixtures, gameweeks, newsFacts]) {
+  for (const r of [teams, players, fixtures, gameweeks, newsFacts, recentApps]) {
     if (r.error) throw new KgUnavailableError(r.error.message);
   }
   const rows: KgRows = {
@@ -59,6 +60,7 @@ export async function loadKg(): Promise<{ kg: Kg; ranAt: string }> {
     fixtures: fixtures.data ?? [],
     gameweeks: gameweeks.data ?? [],
     newsFacts: newsFacts.data ?? [],
+    recentApps: recentApps.data ?? [],
   };
   cache = { ranAt, kg: buildKg(rows) };
   return cache;

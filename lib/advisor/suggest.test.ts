@@ -168,12 +168,12 @@ describe("transfers", () => {
       kind: "Transfer",
       sell: { name: "P9", meta: "CCC · Midfielder · sell for £7.2m" },
       buy: { name: "P102", meta: "DDD · Midfielder · £7.2m" },
-      gain: "+12.0", // 6.5 × 3 − 2.5 × 3
+      gain: "+7.0", // 6.5 × 3 − (2.5 + 5 × 2): FPL's 50% in P9's ep_next is for next gameweek only
       gainLabel: "estimated points over next 3 GWs",
       bankAfter: 0,
       ftAfter: 1, // next gameweek's, like the roll card
       hit: 0,
-      score: 12,
+      score: 7,
       move: { label: "P9 → P102", out: "P9", in: "P102", outId: 9, inId: 102, gw: 7 },
     });
   });
@@ -182,7 +182,7 @@ describe("transfers", () => {
     const hit = run({ freeTransfers: 0 });
     for (const c of hit.cards.transfers) if (c.type === "transfer") expect(c).toMatchObject({ hit: 4, ftAfter: 1 });
     const t = hit.cards.transfers.find((c) => c.id === "t:9>102")!;
-    expect(t).toMatchObject({ gain: "+8.0", score: 8 });
+    expect(t).toMatchObject({ gain: "+3.0", score: 3 });
     expect(t.evidence.find((e) => e.src === "FPL rules")?.text).toMatch(/costs 4 points/);
   });
 
@@ -219,10 +219,10 @@ describe("transfers", () => {
   });
 
   it("sells 3 different players in the top 3 when one sale dominates; the rest keep score order", () => {
-    // P9 out and £2.0m in the bank: selling him takes two of the three best scores.
+    // P9 out and £2.0m in the bank: selling him takes the three best scores.
     const squad = SQUAD.map((p) => (p.id === 9 ? { ...p, status: "out" as const, chance: 0 } : p));
     const ts = run({ squad, bank: 2 }).cards.transfers;
-    expect([...ts].sort((a, b) => b.score! - a.score!).slice(0, 3).map((c) => c.move?.outId)).toEqual([9, 9, 11]);
+    expect([...ts].sort((a, b) => b.score! - a.score!).slice(0, 3).map((c) => c.move?.outId)).toEqual([9, 9, 9]);
     expect(ts[0].move?.outId).toBe(9);
     expect(new Set(ts.slice(0, 3).map((c) => c.move?.outId ?? c.id)).size).toBe(3);
     const rest = ts.slice(3).map((c) => c.score!);
@@ -263,7 +263,7 @@ describe("small samples", () => {
       text: "P102 has played only 180 minutes, so FPL's 6.5 is treated as about 3.8 (position average 2.0).",
       factId: "pl:102",
     });
-    expect(card.score).toBeCloseTo(3.8 * 3 - 7.5); // P9: 2.5 × 3
+    expect(card.score).toBeCloseTo(3.8 * 3 - 12.5); // P9: 2.5 + 5 × 2
     expect(few.facts.find((f) => f.id === "pl:102")?.text).toContain("; 180 minutes played; expected points next gameweek 6.5");
     const regular = run({}, ROUND, players(400)).cards.transfers.find((c) => c.id === "t:9>102")!;
     expect(regular.evidence.some((e) => e.src === "Sample size")).toBe(false);

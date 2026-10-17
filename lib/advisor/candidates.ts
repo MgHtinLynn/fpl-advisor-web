@@ -1,7 +1,7 @@
 // Rule candidates for /api/suggest (ARCHITECTURE §3.5 step 2): transfers, captain, chips.
 // Pure: the Kg and the posted state in, plain numbers out. lib/advisor/suggest.ts turns them into cards.
 import type { ChipName, Fdr, Fixture, ManagerState, Pos, SquadPlayer } from "../contracts";
-import { nextFixtures, type Kg, type KgPlayer } from "../kg";
+import { availability, nextFixtures, type Kg, type KgPlayer } from "../kg";
 
 /** The squad fields the advisor reads; a full SquadPlayer fits. */
 export type AdvisorPlayer = Pick<
@@ -17,6 +17,12 @@ export type AdvisorState = Pick<ManagerState, "gw" | "bank" | "freeTransfers" | 
 export const POS = [undefined, "GK", "DEF", "MID", "FWD"] as const;
 /** Index = FPL difficulty 1–5. */
 const FDR_FACTOR = [1, 1.2, 1.1, 1, 0.85, 0.7];
+/** ep_next follows recent form, which an easy run inflates and a hard one deflates: each club's factors are divided by
+ *  the mean factor of its last 4 finished fixtures, the divisor clamped to 0.8–1.25. false = absolute difficulty (the
+ *  replay's --absolute-fdr ablation). */
+export const RELATIVE_FDR = true;
+/** News kinds whose return date is no comeback (a loan "until January" has one): out for the whole horizon. */
+const GONE = new Set(["loan", "transfer", "left_club", "not_in_squad"]);
 const MAX_TRANSFERS = 15;
 /** Best buys kept per sold player, so the top 15 are not all one sale. */
 const PER_OUT = 3;
@@ -29,7 +35,7 @@ export const REGULAR = 360;
 
 /** Chance of playing as 0–1: 0 when out, 1 when FPL has no doubt. */
 export const avail = (out: boolean, chance: number | null) => (out ? 0 : chance == null ? 1 : chance / 100);
-const availOf = (p: AdvisorPlayer) => avail(p.status === "out", p.chance);
+const availOf = (p: Pick<AdvisorPlayer, "status" | "chance">) => avail(p.status === "out", p.chance);
 
 // ponytail: ep_next is FPL's estimate for the whole NEXT gameweek (both matches of a double, 0 in a blank), and
 // it already includes FPL's chance of playing (ep_next = form × chance / 100). Spreading it per match over later
@@ -37,12 +43,23 @@ const availOf = (p: AdvisorPlayer) => avail(p.status === "out", p.chance);
 // sells, never buys); load player_snapshots' last ep_next before the blank when blank weeks come, or swap in
 // a per-fixture points model if the replay shows it misleads.
 /** Estimated points over slots [from, to) (slots[0] = the gameweek ep_next is for): every fixture counts, a blank adds 0.
- *  chance only gates: 0 (out) gives 0; otherwise ep_next has already applied it. */
-export function est(epNext: number, chance: number, slots: Fixture[][], from = 0, to = slots.length) {
-  if (!chance) return 0;
+ *  ep_next already applies FPL's chance, which is for slot 0 only: a doubtful player's later slots divide it back out.
+ *  Out (chance 0) gives 0, or from `back.slot` on his returning estimate per match. A fixture's `factor` (context's
+ *  relative difficulty) replaces the absolute one. */
+export function est(
+  epNext: number,
+  chance: number,
+  slots: (Fixture & { factor?: number })[][],
+  from = 0,
+  to = slots.length,
+  back?: { slot: number; ep: number },
+) {
   const perMatch = epNext / Math.max(1, slots[0]?.length ?? 1);
   let sum = 0;
-  for (let i = from; i < to && i < slots.length; i++) for (const f of slots[i]) sum += perMatch * FDR_FACTOR[f.fdr];
+  for (let i = from; i < to && i < slots.length; i++) {
+    const m = !chance ? (back && i >= back.slot ? back.ep : 0) : i === 0 ? perMatch : perMatch / chance;
+    for (const f of slots[i]) sum += m * (f.factor ?? FDR_FACTOR[f.fdr]);
+  }
   return sum;
 }
 
@@ -68,18 +85,24 @@ function priors(kg: Kg): Record<Pos, number> {
 
 export const halfEnd = (gw: number) => (gw <= 19 ? 19 : 38);
 
-/** Fixture slots per club from the advice gameweek: to the end of the half, +3 for the wildcard's 4-GW look-ahead. */
+const fdrOf = (difficulty: number | null) => Math.min(5, Math.max(1, difficulty ?? 3)) as Fdr;
+
+/** Fixture slots per club from the advice gameweek: to the end of the half, +3 for the wildcard's 4-GW look-ahead.
+ *  Each fixture's factor is relative to the club's last 4 finished fixtures (RELATIVE_FDR). */
 export function context(kg: Kg, state: AdvisorState) {
   const n = Math.max(5, halfEnd(state.gw) - state.gw + 4);
-  const slots = new Map<number, Fixture[][]>();
+  const slots = new Map<number, (Fixture & { factor: number })[][]>();
   for (const teamId of kg.teams.keys()) {
+    // Own-side difficulty (lib/kg.ts nextFixtures). ponytail: "finished" is the gameweek's flag, so a live
+    // gameweek's played matches wait for it; load fixtures.finished if that lag shows in the replay.
+    const past = (kg.fixturesByTeam.get(teamId) ?? []).filter((f) => kg.gameweeks.get(f.gw ?? 0)?.finished).slice(-4);
+    const mean = past.reduce((s, f) => s + FDR_FACTOR[fdrOf(f.home_id === teamId ? f.home_difficulty : f.away_difficulty)], 0) / past.length;
+    const form = RELATIVE_FDR && past.length ? 1 / Math.min(1.25, Math.max(0.8, mean)) : 1;
     const own = nextFixtures(kg, teamId, state.gw, n).map((s) =>
-      s.fixtures.map((f) => ({
-        opp: f.opponentShort,
-        home: f.home,
-        fdr: Math.min(5, Math.max(1, f.difficulty ?? 3)) as Fdr,
-        factId: f.fact,
-      })),
+      s.fixtures.map((f) => {
+        const fdr = fdrOf(f.difficulty);
+        return { opp: f.opponentShort, home: f.home, fdr, factId: f.fact, factor: FDR_FACTOR[fdr] * form };
+      }),
     );
     slots.set(teamId, own);
   }
@@ -89,6 +112,25 @@ export type Ctx = ReturnType<typeof context>;
 export const slotsOf = (ctx: Ctx, teamId: number) => ctx.slots.get(teamId) ?? [];
 /** A squad player's ep_next, shrunk by his minutes. */
 const epOf = (ctx: Ctx, p: AdvisorPlayer) => shrunkEp(p.epNext, p.minutes, ctx.prior[p.pos]);
+
+/** An out player's comeback from his news return date: the first slot whose deadline is on or after it (never slot 0,
+ *  where FPL's 0% is fresher than the note), at his points per appearance over the last 8 finished gameweeks through
+ *  shrunkEp (never up, so no appearances = no comeback). undefined: not out, no date, gone (GONE) or nothing to count.
+ *  ponytail: full points from the first match back; discount it if the replay shows returning players start benched. */
+export function comeback(ctx: Ctx, p: Pick<AdvisorPlayer, "id" | "pos" | "status" | "chance">) {
+  if (availOf(p) > 0) return undefined;
+  const nf = availability(ctx.kg, p.id)?.newsFact;
+  if (!nf?.expected_return || GONE.has(nf.kind ?? "")) return undefined;
+  const date = Date.parse(nf.expected_return);
+  let slot = 1;
+  while (Date.parse(ctx.kg.gameweeks.get(ctx.state.gw + slot)?.deadline ?? "") < date) slot++;
+  const r = ctx.kg.recent.get(p.id);
+  const ep = shrunkEp(r?.apps ? r.points / r.apps : 0, r?.minutes ?? 0, ctx.prior[p.pos]);
+  return ep > 0 ? { slot, ep, date: nf.expected_return, fact: nf.fact } : undefined;
+}
+/** A squad player's estimate over slots [from, to). */
+const estOf = (ctx: Ctx, p: AdvisorPlayer, from: number, to: number) =>
+  est(epOf(ctx, p), availOf(p), slotsOf(ctx, p.teamId), from, to, comeback(ctx, p));
 
 export type TransferCandidate = {
   out: AdvisorPlayer;
@@ -131,7 +173,7 @@ export function transfers(ctx: Ctx): TransferCandidate[] {
 
   const bank = Math.round(state.bank * 10); // tenths, like now_cost
   const hit = state.freeTransfers > 0 ? 0 : 4;
-  const est3 = (p: AdvisorPlayer) => est(epOf(ctx, p), availOf(p), slotsOf(ctx, p.teamId), 0, 3);
+  const est3 = (p: AdvisorPlayer) => estOf(ctx, p, 0, 3);
   // A bench player's points don't count, so a buy for him only adds what he beats the weakest starter in his
   // position by. ponytail: same-position comparison, a lower bound; make it formation-aware if the replay misses gains.
   const weakest: Partial<Record<Pos, { name: string; est: number }>> = {};
@@ -166,7 +208,7 @@ export function transfers(ctx: Ctx): TransferCandidate[] {
 export const captains = (ctx: Ctx) =>
   ctx.state.squad
     .filter((p) => p.slot <= 11 && p.status !== "out")
-    .map((p) => ({ p, est: est(epOf(ctx, p), availOf(p), slotsOf(ctx, p.teamId), 0, 1) }))
+    .map((p) => ({ p, est: estOf(ctx, p, 0, 1) }))
     .sort((a, b) => b.est - a.est);
 
 type ChipValue = { value: number; players: AdvisorPlayer[] };
@@ -187,7 +229,7 @@ const hardRun = (slots: Fixture[][], i: number) =>
  *  Wildcard and Free Hit. */
 function chipValue(ctx: Ctx, chip: ChipName, i: number): ChipValue {
   const { squad } = ctx.state;
-  const estAt = (p: AdvisorPlayer) => est(epOf(ctx, p), availOf(p), slotsOf(ctx, p.teamId), i, i + 1);
+  const estAt = (p: AdvisorPlayer) => estOf(ctx, p, i, i + 1);
   const sum = (players: AdvisorPlayer[], f: (p: AdvisorPlayer) => number) => players.reduce((s, p) => s + f(p), 0);
   switch (chip) {
     case "bboost": {

@@ -1,6 +1,6 @@
 // Knowledge graph over public FPL rows (ARCHITECTURE §3.2–3.5). Pure: rows in, Maps out, no I/O.
-// Every returned item carries a `fact` id ("fx:71", "pl:9", "nf:3", "gw:8") that explanations cite.
-import type { Row } from "./database.types";
+// Every returned item carries a `fact` id ("fx:71", "pl:9", "nf:3", "gw:8", "ra:9") that explanations cite.
+import type { Database, Row } from "./database.types";
 
 // Only the columns the KG reads: lib/kg-load.ts selects exactly these, and tsc fails if the two drift apart.
 type Fixture = Pick<Row<"fixtures">, "id" | "gw" | "home_id" | "away_id" | "home_difficulty" | "away_difficulty" | "kickoff">;
@@ -16,13 +16,15 @@ export type KgRows = {
   fixtures: Fixture[];
   gameweeks: Pick<Row<"gameweeks">, "id" | "deadline" | "is_next" | "finished">[];
   newsFacts: NewsFact[];
+  /** player_recent_apps (last 8 finished gameweeks); optional so hand-built test KGs can leave it out. */
+  recentApps?: Database["public"]["Views"]["player_recent_apps"]["Row"][];
 };
 
 export type Kg = ReturnType<typeof buildKg>;
 
 const time = (iso: string | null) => Date.parse(iso ?? "") || 0;
 
-export function buildKg({ teams, players, fixtures, gameweeks, newsFacts }: KgRows) {
+export function buildKg({ teams, players, fixtures, gameweeks, newsFacts, recentApps = [] }: KgRows) {
   // Scheduled fixtures per team, in kickoff order. Unscheduled ones (gw null) are left out.
   const fixturesByTeam = new Map<number, Fixture[]>();
   for (const f of [...fixtures].sort((a, b) => time(a.kickoff) - time(b.kickoff))) {
@@ -43,6 +45,7 @@ export function buildKg({ teams, players, fixtures, gameweeks, newsFacts }: KgRo
     gameweeks: new Map(gameweeks.map((g) => [g.id, g])),
     fixturesByTeam,
     newsByText,
+    recent: new Map(recentApps.map((r) => [r.player_id, { fact: `ra:${r.player_id}`, ...r }])),
   };
 }
 

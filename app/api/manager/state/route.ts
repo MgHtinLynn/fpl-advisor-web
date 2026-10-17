@@ -14,8 +14,8 @@ export async function POST(request: Request) {
   const { teamId, pending } = body.data;
 
   try {
-    // Subrequests per call, at most 28 of Workers Free's 50: 2 + 5 picks (lib/advisor/state picksGws) + 15
-    // element-summary FPL calls, plus 6 Supabase queries (1 while the KG is cached). An FPL call answered 429/5xx
+    // Subrequests per call, at most 29 of Workers Free's 50: 2 + 5 picks (lib/advisor/state picksGws) + 15
+    // element-summary FPL calls, plus 7 Supabase queries (1 while the KG is cached). An FPL call answered 429/5xx
     // is retried once. route.test.ts checks the count at GW38.
     // ponytail: FPL is re-fetched on every call. Cache past[] in IndexedDB if FPL starts rate-limiting.
     const [{ kg }, history, transfers] = await Promise.all([loadKg(), fetchHistory(teamId), fetchTransfers(teamId)]);

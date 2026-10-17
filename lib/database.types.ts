@@ -1,4 +1,4 @@
-// Hand-written to match fpl-advisor/supabase/migrations 0001–0003 (supabase-js shape).
+// Hand-written to match fpl-advisor/supabase/migrations 0001–0004 (supabase-js shape).
 // ponytail: hand-written, swap for `supabase gen types typescript` output once the CLI is linked.
 // Rows must stay `type` aliases: supabase-js needs them to extend Record<string, unknown>.
 
@@ -148,7 +148,13 @@ export type Database = {
         note: string | null;
       }>;
     };
-    Views: { [_ in never]: never };
+    Views: {
+      /** Last 8 finished gameweeks per player (0004): apps = minutes > 0, full_apps = minutes ≥ 60. */
+      player_recent_apps: {
+        Row: { player_id: number; n_gws: number; apps: number; full_apps: number; minutes: number; points: number };
+        Relationships: [];
+      };
+    };
     Functions: { [_ in never]: never };
     Enums: { [_ in never]: never };
     CompositeTypes: { [_ in never]: never };
