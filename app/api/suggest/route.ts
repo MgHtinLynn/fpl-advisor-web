@@ -1,5 +1,6 @@
 // POST SuggestRequest → SuggestResponse (PLAN §6): rule-only candidates as dashboard cards. Never calls an
 // LLM. The body is the state from /api/manager/state (no team id) and is never logged.
+import { adviceGw } from "@/lib/advisor/state";
 import { suggest } from "@/lib/advisor/suggest";
 import { KgUnavailableError, loadKg } from "@/lib/kg-load";
 import { suggestRequestSchema } from "@/lib/schemas/suggest";
@@ -15,6 +16,13 @@ export async function POST(request: Request) {
     // createdAt is the collector run behind the data (its `changes` rows share that time), so the browser's
     // reconsideration asks only for changes newer than what these cards already saw.
     const { kg, ranAt } = await loadKg();
+    // Between a deadline and the next hourly collector run, the KG still has last gameweek's ep_next and chance.
+    // Ranking then would mix two gameweeks, and the dashboard would keep those cards all week.
+    // ponytail: a state built on the stale KG and ranked on the fresh one seconds later still slips through;
+    // guard /api/manager/state too if that is seen.
+    if (adviceGw(kg) !== body.data.state.gw) {
+      return fail(503, "Game data is catching up with the deadline, try again in a few minutes", "kg_unavailable");
+    }
     return json(suggest(kg, body.data.state, ranAt));
   } catch (err) {
     if (err instanceof KgUnavailableError) return fail(503, "Game data not available yet", "kg_unavailable");
