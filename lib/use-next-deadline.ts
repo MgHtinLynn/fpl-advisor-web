@@ -18,17 +18,19 @@ export function thaiTime(ms: number) {
   return `${p.weekday} ${p.day} ${p.month} · ${p.hour}:${p.minute}`;
 }
 
-/** "1d 2h left", or "30m left" in the last hour. */
+/** "1d 2h left", "5h 12m left" on the last day, or "30m left" in the last hour. */
 export function timeLeft(ms: number) {
   if (ms <= 0) return "deadline passed";
   const min = Math.floor(ms / 60_000);
   const h = Math.floor(min / 60);
-  return h < 1 ? `${min}m left` : `${Math.floor(h / 24)}d ${h % 24}h left`;
+  return h < 1 ? `${min}m left` : h < 24 ? `${h}h ${min % 60}m left` : `${Math.floor(h / 24)}d ${h % 24}h left`;
 }
 
-/** The next gameweek's deadline from Supabase, refreshed every 5 minutes and on focus; null until loaded, or for good without a client or on error. */
+/** The next gameweek's deadline from Supabase, refreshed every 5 minutes and on focus, with the time left ticking
+ *  every 30 s; null until loaded, or for good without a client or on error. */
 export function useNextDeadline() {
-  const [next, setNext] = useState<{ gw: number; deadline: string; left: string } | null>(null);
+  const [next, setNext] = useState<{ gw: number; at: number } | null>(null);
+  const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
     const db = supabase;
@@ -43,18 +45,20 @@ export function useNextDeadline() {
         .maybeSingle()
         .then(({ data }) => {
           if (!live || !data?.deadline) return;
-          const at = Date.parse(data.deadline);
-          setNext({ gw: data.id, deadline: thaiTime(at), left: timeLeft(at - Date.now()) });
+          setNext({ gw: data.id, at: Date.parse(data.deadline) });
+          setNow(Date.now());
         });
     load();
     const timer = setInterval(load, 5 * 60_000);
+    const tick = setInterval(() => setNow(Date.now()), 30_000);
     window.addEventListener("focus", load);
     return () => {
       live = false;
       clearInterval(timer);
+      clearInterval(tick);
       window.removeEventListener("focus", load);
     };
   }, []);
 
-  return next;
+  return next && { gw: next.gw, deadline: thaiTime(next.at), left: timeLeft(next.at - now) };
 }
