@@ -4,11 +4,11 @@ import Link from "next/link";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ErrorBox, post, toLoadError, type LoadError } from "@/components/app-shell/error-box";
 import type { Feedback, Goal, ManagerState, ManagerStateRequest, PastGw, PendingMove, Suggestion } from "@/lib/contracts";
-import { decisionRows, seasonRows, type Points } from "@/lib/history";
+import { decisionRows, matchesFilter, pointsFromRows, seasonRows, type Filter, type Points } from "@/lib/history";
 import { store, type StoreKey } from "@/lib/store";
 import { supabase } from "@/lib/supabase";
 import { DataPanel } from "./data-panel";
-import { DecisionFilter, type Filter } from "./decision-filter";
+import { DecisionFilter } from "./decision-filter";
 import { DecisionTable, SeasonTable } from "./decision-table";
 import { HistorySummary } from "./history-summary";
 import { ProfilePanel } from "./profile-panel";
@@ -22,18 +22,16 @@ const read = <T,>(key: StoreKey) => store.get<T>(key).catch(() => undefined);
  * reads (about 1 MB) by May. Read from a per-gameweek view if History gets slow.
  */
 async function loadPoints(gws: number[]): Promise<Points> {
-  const pts: Points = new Map();
   const db = supabase;
-  if (!db) return pts; // no Supabase config: results show "—"
-  await Promise.all(
+  if (!db) return new Map(); // no Supabase config: results show "—"
+  const weeks = await Promise.all(
     gws.map(async (gw) => {
       const { data, error } = await db.from("player_gw_stats").select("player_id, points").eq("gw", gw);
       if (error) throw error;
-      // Present only with rows, so a gameweek the collector hasn't filled shows "—", not a made-up 0.
-      if (data.length) pts.set(gw, new Map(data.map((r) => [r.player_id, r.points ?? 0])));
+      return [gw, data] as const;
     }),
   );
-  return pts;
+  return pointsFromRows(weeks);
 }
 
 type Local = { teamId?: string; all: Suggestion[]; feedback: Feedback[]; pending: PendingMove[]; goal: Goal | null };
@@ -49,9 +47,6 @@ async function readLocal(): Promise<Local> {
   ]);
   return { teamId: teamId || undefined, all: all ?? [], feedback: feedback ?? [], pending: pending ?? [], goal: goal ?? null };
 }
-
-const matches = (e: ReturnType<typeof decisionRows>[number], f: Filter) =>
-  f === "all" ? true : f === "rechecked" ? e.rechecked : f === "captain" ? e.kind === "captain" : e.decision === f;
 
 const PULSE = "rounded-xl border bg-card motion-safe:animate-pulse";
 
@@ -164,7 +159,7 @@ export function History() {
             <DecisionFilter value={filter} onChange={setFilter} />
           </div>
           <DecisionTable
-            rows={entries.filter((e) => matches(e, filter))}
+            rows={entries.filter((e) => matchesFilter(e, filter))}
             emptyText={
               entries.length
                 ? "No suggestions match this filter."

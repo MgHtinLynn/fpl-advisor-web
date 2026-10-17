@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { freshness } from "@/lib/use-next-deadline";
 import { cn } from "@/lib/utils";
 
-const STALE_MS = 2 * 60 * 60_000;
 const REFRESH_MS = 5 * 60_000;
 
 function ClockIcon() {
@@ -37,24 +37,21 @@ export function FreshnessPill() {
     };
     load();
     const timer = setInterval(load, REFRESH_MS);
+    // The age ticks between refreshes, so the text and the amber switch keep up with the clock.
+    const tick = setInterval(() => setRun((r) => (r && r !== "unavailable" ? { ...r, now: Date.now() } : r)), 30_000);
     window.addEventListener("focus", load);
     return () => {
       live = false;
       clearInterval(timer);
+      clearInterval(tick);
       window.removeEventListener("focus", load);
     };
   }, []);
 
   if (!run) return null;
 
-  let text = "collector status unavailable";
-  let stale = false;
-  if (run !== "unavailable") {
-    const ago = run.now - run.ranAt;
-    const minutes = Math.max(1, Math.round(ago / 60_000));
-    text = `collector ran ${minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`} ago`;
-    stale = ago > STALE_MS;
-  }
+  const { text, stale } =
+    run === "unavailable" ? { text: "collector status unavailable", stale: false } : freshness(run.ranAt, run.now);
 
   return (
     <span

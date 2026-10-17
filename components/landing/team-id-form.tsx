@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { store } from "@/lib/store";
+import { parseTeamId, store } from "@/lib/store";
 
 export function TeamIdForm() {
   const router = useRouter();
@@ -24,19 +24,13 @@ export function TeamIdForm() {
 
   async function submit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
-    const id = teamId.trim();
-    if (!/^\d{1,10}$/.test(id)) {
+    const id = parseTeamId(teamId);
+    if (id == null) {
       setInvalid(true);
       return;
     }
     try {
-      // Suggestions, decisions, pending moves and chat belong to the saved team, so a different team starts clean.
-      // The new id goes in first, so a dashboard run still in flight for the old team stops writing (its save()).
-      const prev = await store.get<string>("teamId");
-      await store.set("teamId", id);
-      if (prev && prev !== id) {
-        await Promise.all((["pending", "suggestions", "feedback", "chat"] as const).map((k) => store.del(k)));
-      }
+      await store.switchTeam(id);
     } catch {
       setBlocked(true);
       return;

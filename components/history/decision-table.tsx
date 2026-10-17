@@ -1,10 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { CHIP_NAMES } from "@/lib/dashboard/suggestions";
-import type { Entry, Outcome, SeasonRow } from "@/lib/history";
+import { outcomeNote, outcomeText, type Entry, type Outcome, type SeasonRow } from "@/lib/history";
 import { cn } from "@/lib/utils";
-
-/** +3, −2 (U+2212), 0 */
-export const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0");
 
 const DECISION: Record<Entry["decision"], { label: string; className: string }> = {
   accepted: { label: "Accepted", className: "bg-decision-accepted text-decision-accepted-fg" },
@@ -19,15 +16,13 @@ const head = `${cell} text-left font-semibold`;
 const HEAD_ROW = "border-b border-divider bg-muted text-xs tracking-label text-muted-foreground uppercase";
 
 function OutcomeCell({ outcome, note }: { outcome: Outcome; note?: string }) {
-  const { value, left } = outcome;
+  const { value } = outcome;
   const color =
     value == null ? "text-muted-foreground" : value > 0 ? "text-delta-up" : value < 0 ? "text-delta-down" : "text-delta-zero";
   return (
     <td className={cell}>
       <div className="flex flex-col gap-px">
-        <span className={cn("font-mono text-sm font-semibold", color)}>
-          {value != null ? signed(value) : left ? `Pending (${left} GW${left === 1 ? "" : "s"} left)` : "—"}
-        </span>
+        <span className={cn("font-mono text-sm font-semibold", color)}>{outcomeText(outcome)}</span>
         {note && value != null ? <span className="text-2xs text-muted-foreground">{note}</span> : null}
       </div>
     </td>
@@ -65,9 +60,7 @@ export function DecisionTable({ rows, emptyText }: { rows: Entry[]; emptyText: s
         </thead>
         <tbody>
           {rows.map((r) => {
-            // FPL's record wins over the button pressed: "if followed" marks a result the manager didn't get.
-            const followed = r.made ?? r.decision === "accepted";
-            const note = r.kind === "transfer" || r.kind === "captain" ? (followed ? undefined : "if followed") : undefined;
+            const note = outcomeNote(r);
             return (
               <tr key={`${r.gw}-${r.id}`} className="border-b border-divider-row">
                 <td className={cn(cell, "font-mono text-sm font-semibold")}>

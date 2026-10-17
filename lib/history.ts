@@ -1,7 +1,7 @@
 // History (pure): the season from the manager's FPL record, the decision log from this device, and what each
 // move or suggestion scored afterwards (PLAN §5 History).
 import type { Decision, Feedback, PastGw, Suggestion } from "./contracts";
-import { cardsOf, type Card } from "./dashboard/suggestions";
+import { cardsOf, CHIP_NAMES, type Card } from "./dashboard/suggestions";
 
 /** gw → player id → FPL points. A gameweek is present only once its stats are loaded. */
 export type Points = Map<number, Map<number, number>>;
@@ -160,4 +160,77 @@ export function decisionRows(all: Suggestion[], feedback: Feedback[], past: Past
   return rows.sort(
     (a, b) => b.gw - a.gw || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.rank ?? 99) - (b.rank ?? 99),
   );
+}
+
+/** player_gw_stats rows per gameweek → Points. A gameweek is present only with rows, so one the collector hasn't
+ *  filled shows "—", not a made-up 0. */
+export const pointsFromRows = (weeks: (readonly [number, { player_id: number; points: number | null }[]])[]): Points =>
+  new Map(
+    weeks.filter(([, rows]) => rows.length).map(([gw, rows]) => [gw, new Map(rows.map((r) => [r.player_id, r.points ?? 0]))]),
+  );
+
+export type Filter = "all" | Entry["decision"] | "rechecked" | "captain";
+
+export const matchesFilter = (e: Entry, f: Filter) =>
+  f === "all" ? true : f === "rechecked" ? e.rechecked : f === "captain" ? e.kind === "captain" : e.decision === f;
+
+/** +3, −2 (U+2212), 0 */
+export const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0");
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export const outcomeText = ({ value, left }: Outcome) =>
+  value != null ? signed(value) : left ? `Pending (${plural(left, "GW")} left)` : "—";
+
+/** FPL's record wins over the button pressed: "if followed" marks a result the manager didn't get. */
+export function outcomeNote(e: Pick<Entry, "kind" | "made" | "decision">) {
+  const followed = e.made ?? e.decision === "accepted";
+  return (e.kind === "transfer" || e.kind === "captain") && !followed ? "if followed" : undefined;
+}
+
+/** Only rows whose first-gameweek result is known: a pending one adds nothing and must not count as a 0. */
+const tally = (xs: { after1: Outcome }[]) => {
+  const known = xs.filter((x) => x.after1.value != null);
+  return { total: known.reduce((t, x) => t + (x.after1.value ?? 0), 0), n: known.length };
+};
+
+/** The History summary tiles; `season` null = the FPL record isn't loaded. */
+export function summarize(entries: Entry[], season: SeasonRow[] | null) {
+  const count = (d: Entry["decision"]) => entries.filter((e) => e.decision === d).length;
+  // FPL's record wins over the button pressed, as in the table: an accepted move FPL doesn't show isn't counted as
+  // yours, and a rejected one you made anyway isn't "advice you rejected".
+  const accepted = tally(entries.filter((e) => e.decision === "accepted" && e.kind === "transfer" && e.made !== false));
+  // Every rejected suggestion with a result: transfers vs no transfer, captains vs your captain.
+  const rejected = tally(entries.filter((e) => e.decision === "rejected" && e.made !== true));
+  const rejectedNote = !rejected.n
+    ? "No results for rejected advice yet."
+    : rejected.total <= 0
+      ? "if you had followed it. Rejecting was the right call."
+      : `if you had followed it. Following it would have gained ${plural(rejected.total, "point")}.`;
+  return {
+    season: season && tally(season),
+    counts: { accepted: count("accepted"), rejected: count("rejected"), ignored: count("ignored") },
+    accepted,
+    rejected: { ...rejected, note: rejectedNote },
+  };
+}
+
+/** Facts read straight from the FPL record. */
+export function profileFacts(past: PastGw[]) {
+  const hits = past.filter((p) => p.hit > 0);
+  const spent = hits.reduce((t, p) => t + p.hit, 0);
+  const moves = past.reduce((t, p) => t + p.transfers.length, 0);
+  const chips = past.filter((p) => p.chip).map((p) => `${CHIP_NAMES[p.chip!]} GW${p.gw}`);
+  return [
+    {
+      label: "Points hits",
+      value: `${hits.length} in ${plural(past.length, "GW")}`,
+      note: spent ? `${spent} points spent on extra transfers.` : "You haven't paid for an extra transfer yet.",
+    },
+    {
+      label: "Transfers",
+      value: `${moves} in ${plural(past.length, "GW")}`,
+      note: "Made in the FPL app, Wildcard and Free Hit weeks included.",
+    },
+    { label: "Chips used", value: chips.length ? chips.join(", ") : "None", note: "From your FPL history." },
+  ];
 }

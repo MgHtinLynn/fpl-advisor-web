@@ -26,6 +26,26 @@ export function timeLeft(ms: number) {
   return h < 1 ? `${min}m left` : h < 24 ? `${h}h ${min % 60}m left` : `${Math.floor(h / 24)}d ${h % 24}h left`;
 }
 
+const STALE_MS = 2 * 60 * 60_000;
+
+/** "collector ran 14 min ago" for the header pill (at least 1 min, whole hours from 60), stale after 2 hours. */
+export function freshness(ranAtMs: number, nowMs: number) {
+  const ago = nowMs - ranAtMs;
+  const minutes = Math.max(1, Math.round(ago / 60_000));
+  const text = `collector ran ${minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`} ago`;
+  return { text, stale: ago > STALE_MS };
+}
+
+/** The next gameweek from its gameweeks row; null without one or without a readable deadline. */
+export function parseNextGw(row: { id: number; deadline: string | null } | null) {
+  const at = row?.deadline ? Date.parse(row.deadline) : NaN;
+  return row && Number.isFinite(at) ? { gw: row.id, at } : null;
+}
+
+/** The countdown at `now`: the deadline in Thailand time and the time left. */
+export const deadlineView = (next: { gw: number; at: number } | null, now: number) =>
+  next && { gw: next.gw, deadline: thaiTime(next.at), left: timeLeft(next.at - now) };
+
 /** The next gameweek's deadline from Supabase, refreshed every 5 minutes and on focus, with the time left ticking
  *  every 30 s; null until loaded, or for good without a client or on error. */
 export function useNextDeadline() {
@@ -44,8 +64,9 @@ export function useNextDeadline() {
         .limit(1)
         .maybeSingle()
         .then(({ data }) => {
-          if (!live || !data?.deadline) return;
-          setNext({ gw: data.id, at: Date.parse(data.deadline) });
+          const n = parseNextGw(data);
+          if (!live || !n) return;
+          setNext(n);
           setNow(Date.now());
         });
     load();
@@ -60,5 +81,5 @@ export function useNextDeadline() {
     };
   }, []);
 
-  return next && { gw: next.gw, deadline: thaiTime(next.at), left: timeLeft(next.at - now) };
+  return deadlineView(next, now);
 }

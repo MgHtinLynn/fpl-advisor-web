@@ -1,16 +1,15 @@
 import { Button } from "@/components/ui/button";
+import type { Filter } from "@/lib/history";
 import { cn } from "@/lib/utils";
 
-const FILTERS = [
+const FILTERS: [Filter, string][] = [
   ["all", "All"],
   ["accepted", "Accepted"],
   ["rejected", "Rejected"],
   ["ignored", "Ignored"],
   ["rechecked", "Re-checked"],
   ["captain", "Captain"],
-] as const;
-
-export type Filter = (typeof FILTERS)[number][0];
+];
 
 export function DecisionFilter({ value, onChange }: { value: Filter; onChange: (f: Filter) => void }) {
   return (
