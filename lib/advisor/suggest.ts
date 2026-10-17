@@ -229,11 +229,14 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
     ],
   });
   transferCards.sort(byScore);
-  // Rule-only shows the first 3: make them sell 3 different players (the roll sells nobody); the rest keep score order.
+  // Rule-only shows the first 3: make them sell 3 different players and buy 3 different ones (the roll moves
+  // nobody); the rest keep score order.
   const top3: TransferSuggestion[] = [];
   for (const c of transferCards) {
     if (top3.length === 3) break;
-    if (!top3.some((t) => t.move?.outId != null && t.move.outId === c.move?.outId)) top3.push(c);
+    if (!top3.some((t) => t.move?.outId != null && (t.move.outId === c.move?.outId || t.move.inId === c.move?.inId))) {
+      top3.push(c);
+    }
   }
   const ranked = [...top3, ...transferCards.filter((c) => !top3.includes(c))];
   ranked.forEach((c, i) => {

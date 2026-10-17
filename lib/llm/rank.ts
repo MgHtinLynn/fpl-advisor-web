@@ -40,6 +40,9 @@ function answerSchema(n: number, chip: boolean): z.ZodType<{ transfers: Choice[]
   return chip ? z.object({ ...base, chip: Choice }) : z.object(base);
 }
 
+/** The transfer cards the AI is shown: the top 10 plus the roll, so saving the transfer is always an option. */
+const sent = (r: SuggestResponse) => r.cards.transfers.filter((t, i) => i < 10 || t.type === "roll");
+
 const opt = (o: Option) => `${o.name} (${o.meta})`;
 const base = (c: SuggestionBase) => ({
   id: c.id,
@@ -66,7 +69,7 @@ function payload(resp: SuggestResponse, state: ManagerState, goal?: Goal) {
       chance: p.chance,
     })),
     candidates: {
-      transfers: resp.cards.transfers.slice(0, 10).map((t) => ({
+      transfers: sent(resp).map((t) => ({
         ...base(t),
         ...(t.type === "transfer" ? { sell: opt(t.sell), buy: opt(t.buy) } : { roll: opt(t.roll) }),
         gain: `${t.gain} (${t.gainLabel})`,
@@ -90,9 +93,9 @@ function payload(resp: SuggestResponse, state: ManagerState, goal?: Goal) {
 
 const system = (n: number, chip: boolean) => `You are an assistant for Fantasy Premier League (FPL) managers. Code has already computed and checked every candidate move; you only choose and explain. Never invent players, numbers or moves.
 Pick from the candidates in the user's JSON:
-- transfers: exactly ${n} distinct ids from candidates.transfers, best first ("roll" means saving the free transfer). The picked transfers must sell different players ("roll" sells nobody).
+- transfers: exactly ${n} distinct ids from candidates.transfers, best first ("roll" means saving the free transfer). The picked transfers must sell different players and buy different players ("roll" sells and buys nobody).
 - captain: 1 id from candidates.captains.
-${chip ? "- chip: 1 id from candidates.chips.\n" : ""}Each list is in rule order, best first. "gain" and "points" are estimated FPL points; "confidence" is 0 to 1 and computed by code.
+${chip ? '- chip: 1 id from candidates.chips. "chip:3xc:play" triples the captain, so pick it only with the first captain candidate.\n' : ""}Each list is in rule order, best first. "gain" and "points" are estimated FPL points; "confidence" is 0 to 1 and computed by code.
 For each pick give "why": at most 2 short sentences in plain English, and "factIds": ids copied from "facts" that support it. Cite no other ids.
 Respect the manager's goal: "rank" means protect their overall rank (prefer safe, widely owned picks); "rival" means chase a league rival (accept more risk for upside); null means balance both.`;
 
@@ -113,10 +116,11 @@ function resolve<T extends SuggestionBase>(cards: T[], c: Choice, facts: Map<str
   return { ...card, why: c.why, evidence: [...cited, ...rest] };
 }
 
-/** True when no two of these cards sell the same player (the roll sells nobody). */
-const distinctSells = (ts: TransferSuggestion[]) => {
-  const outs = ts.flatMap((t) => (t.move?.outId == null ? [] : [t.move.outId]));
-  return new Set(outs).size === outs.length;
+/** True when no two of these cards sell, or buy, the same player (the roll moves nobody). A sold player is in the
+ *  squad and a bought one never is, so the two can't collide. */
+const distinctMoves = (ts: TransferSuggestion[]) => {
+  const ids = ts.flatMap((t) => (t.move?.outId == null ? [] : [t.move.outId, t.move.inId]));
+  return new Set(ids).size === ids.length;
 };
 
 /** The AI's order if its answer passes every check, else null. */
@@ -132,13 +136,15 @@ function check(content: string, resp: SuggestResponse, n: number, hasChip: boole
   const a = parsed.data;
   if (new Set(a.transfers.map((c) => c.id)).size !== a.transfers.length) return null;
   const facts = new Map(resp.facts.map((f) => [f.id, f]));
-  const transfers = a.transfers.map((c) => resolve(resp.cards.transfers, c, facts));
+  const transfers = a.transfers.map((c) => resolve(sent(resp), c, facts));
   const captain = resolve(resp.cards.captains, a.captain, facts);
   const chip = a.chip ? resolve(resp.cards.chips, a.chip, facts) : null;
   if (!captain || (hasChip && !chip) || transfers.some((t) => !t)) return null;
-  // Different sells, whenever the rule-only top n shows that is possible.
+  // Triple Captain triples the captain: its play card is built for captains[0] (same estimate, same order).
+  if (chip?.id === "chip:3xc:play" && captain.id !== resp.cards.captains[0]?.id) return null;
+  // Different sells and buys, whenever the rule-only top n shows that is possible.
   const picked = transfers as TransferSuggestion[];
-  if (distinctSells(resp.cards.transfers.slice(0, n)) && !distinctSells(picked)) return null;
+  if (distinctMoves(resp.cards.transfers.slice(0, n)) && !distinctMoves(picked)) return null;
   return { transfers: ranked(picked), captain, chip: chip ?? null };
 }
 

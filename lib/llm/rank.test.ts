@@ -21,14 +21,14 @@ const card = (id: string, factIds: string[]) => ({
   evidence: factIds.map((factId) => ({ src: "Fixtures", text: `about ${factId}`, meta: "Knowledge graph", factId })),
 });
 const money = { gain: "+2.0", gainLabel: "estimated points over next 3 GWs", bankAfter: 1, ftAfter: 0, hit: 0 };
-// "t:<out>><in>": the move sells player <out>.
+// "t:<out>><in>": the move sells player <out> and buys <in>.
 const transfer = (id: string, factIds: string[]): TransferSuggestion => ({
   ...card(id, factIds),
   ...money,
   type: "transfer",
   sell: opt("A. Out"),
   buy: opt("B. In"),
-  move: { label: id, outId: Number(id.slice(2).split(">")[0]) },
+  move: { label: id, outId: Number(id.slice(2).split(">")[0]), inId: Number(id.split(">")[1]) },
 });
 const captain = (id: string): CaptainSuggestion => ({
   ...card(id, ["pl:1"]),
@@ -133,6 +133,28 @@ describe("rankWithLlm", () => {
     const body = JSON.parse(String(init?.body));
     expect(body.model).toBe("gemini-2.5-flash");
     expect(body.response_format).toMatchObject({ type: "json_schema", json_schema: { name: "fpl_ranking", strict: true } });
+  });
+
+  it("always sends the roll, and rejects unsent cards, duplicate buys and a Triple Captain on another captain", async () => {
+    // 11 transfers (t:1>50, t:3>51, t:5>52, t:7>50, ...), then the roll at index 11: only the top 10 + roll are sent.
+    const ts = Array.from({ length: 11 }, (_, i) => transfer(`t:${2 * i + 1}>${50 + (i % 3)}`, []));
+    const tc: ChipSuggestion = { ...card("chip:3xc:play", []), hold: opt("Hold"), play: opt("Play"), note: "" };
+    const big: SuggestResponse = {
+      ...resp,
+      cards: { ...resp.cards, transfers: [...ts, { ...card("roll", []), ...money, type: "roll", roll: opt("Save") }], chips: [tc] },
+    };
+    const pick = (ids: string[], cap = "c:1") => ({
+      transfers: ids.map((id) => ({ id, why: "ok", factIds: [] })),
+      captain: { id: cap, why: "ok", factIds: [] },
+      chip: { id: "chip:3xc:play", why: "ok", factIds: [] },
+    });
+    const fetch = answer(pick(["roll", "t:1>50", "t:3>51"]));
+    expect(await rankWithLlm(big, state, conn)).toMatchObject({ mode: "llm" });
+    expect(JSON.parse(JSON.parse(String(fetch.mock.calls[0][1]?.body)).messages[1].content).candidates.transfers.map((t: { id: string }) => t.id)).toContain("roll");
+    for (const bad of [pick(["t:21>52", "t:1>50", "t:3>51"]), pick(["t:1>50", "t:7>50", "t:3>51"]), pick(["roll", "t:1>50", "t:3>51"], "c:2")]) {
+      answer(bad);
+      expect(await rankWithLlm(big, state, conn)).toMatchObject({ mode: "rule-only", llmCheckFailed: true });
+    }
   });
 
   it.each([

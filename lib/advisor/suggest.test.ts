@@ -373,6 +373,7 @@ describe("response", () => {
         expect(scores).toEqual([...scores].sort((a, b) => b - a));
       }
       expect(new Set(r.cards.transfers.slice(0, 3).map((c) => c.move?.outId ?? c.id)).size).toBe(3);
+      expect(new Set(r.cards.transfers.slice(0, 3).map((c) => c.move?.inId ?? c.id)).size).toBe(3);
       expect(r.cards.transfers.map((c) => c.rank)).toEqual(r.cards.transfers.map((_, i) => i + 1));
     }
   });
