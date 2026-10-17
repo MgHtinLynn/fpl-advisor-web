@@ -19,6 +19,17 @@ export const orderModels = (ids: string[]) => [
 export class AiKeyError extends Error {}
 export class AiLimitError extends Error {}
 export class AiUnavailableError extends Error {}
+/** The key works but lists no chat-capable Flash model, so trying again won't help. */
+export class AiNoModelError extends Error {}
+
+/** The short user-facing reason for an AI error, on the cards and in the Connect panel (PLAN §2: a 429 shows the
+ *  free limit). */
+export function aiErrorText(err: unknown) {
+  if (err instanceof AiLimitError) return "Gemini's free limit reached, try later";
+  if (err instanceof AiKeyError) return "Your Gemini key was rejected";
+  if (err instanceof AiNoModelError) return "No Gemini Flash model is available for this key";
+  return "Gemini is unavailable";
+}
 
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
@@ -82,8 +93,11 @@ export async function listModels(key: string): Promise<string[]> {
 }
 
 /** The first model (preferred order, at most 4 tries) that answers a one-word call. A rejected key throws
- *  AiKeyError; a listed-but-retired (404) or overloaded (503) model is skipped. */
+ *  AiKeyError; a listed-but-retired (404), overloaded (503) or rate-limited (429) model is skipped, since free
+ *  limits are per model. When none answers, a 429 on any of them is reported as the limit. */
 export async function firstWorkingModel(key: string, ids: string[]): Promise<string> {
+  if (!ids.length) throw new AiNoModelError("No Gemini Flash model listed");
+  let limited = false;
   for (const model of orderModels(ids).slice(0, 4)) {
     try {
       await chatCompletion({
@@ -95,7 +109,20 @@ export async function firstWorkingModel(key: string, ids: string[]): Promise<str
       return model;
     } catch (err) {
       if (err instanceof AiKeyError) throw err;
+      limited ||= err instanceof AiLimitError;
     }
   }
-  throw new AiUnavailableError("No Gemini Flash model answered");
+  throw limited ? new AiLimitError("Gemini rate limit") : new AiUnavailableError("No Gemini Flash model answered");
 }
+
+/** "Test and save": the trimmed key with the first model that answers, plus the key's models for the picker. */
+export async function testKey(raw: string): Promise<{ conn: AiConnection; models: string[] }> {
+  const key = raw.trim();
+  // A listed model can still be retired for new keys or overloaded, so save the first one that answers.
+  const models = orderModels(await listModels(key));
+  return { conn: { provider: "gemini", key, model: await firstWorkingModel(key, models) }, models };
+}
+
+/** The model picker's options: the saved model is always one, even when the key no longer lists it. */
+export const modelOptions = (current: string, models: string[] | null) =>
+  models?.includes(current) ? models : [current, ...(models ?? [])];

@@ -3,13 +3,14 @@ import type {
   AiConnection,
   CaptainSuggestion,
   ChipSuggestion,
+  Goal,
   ManagerState,
   Option,
   SuggestResponse,
   TransferSuggestion,
 } from "../contracts";
 import { FALLBACK_MODEL, firstWorkingModel, GEMINI_BASE, listModels, orderModels } from "./client";
-import { rankWithLlm } from "./rank";
+import { rankWithLlm, ruleOnly } from "./rank";
 
 const conn: AiConnection = { provider: "gemini", key: "test-key-not-real", model: "gemini-2.5-flash" };
 const opt = (name: string): Option => ({ name, meta: "ARS · Midfielder · £7.0m" });
@@ -165,10 +166,14 @@ describe("rankWithLlm", () => {
     ["two transfers selling the same player", { ...valid, transfers: [{ ...valid.transfers[0], id: "t:1>7" }, ...valid.transfers.slice(1)] }],
     ["empty why", { ...valid, captain: { ...valid.captain, why: "  " } }],
     ["a plain-text answer", "Sure! Here is my ranking"],
+    ["no chip pick while a chip card exists", { transfers: valid.transfers, captain: valid.captain }],
+    ["a chip id that is not a candidate", { ...valid, chip: { ...valid.chip, id: "chip:wildcard:play" } }],
+    ["2 transfers when 3 were asked for", { ...valid, transfers: valid.transfers.slice(0, 2) }],
   ])("falls back to rule-only on %s", async (_, bad) => {
     answer(bad);
     const r = await rankWithLlm(resp, state, conn);
     expect(r).toMatchObject({ mode: "rule-only", llmCheckFailed: true });
+    expect(r.error).toBeUndefined();
     expect(r.transfers.map((t) => [t.id, t.rank, t.why])).toEqual([
       ["t:1>2", 1, undefined],
       ["t:3>4", 2, undefined],
@@ -188,6 +193,36 @@ describe("rankWithLlm", () => {
     expect(r).toMatchObject({ mode: "llm", llmCheckFailed: false });
   });
 
+  it.each([
+    ["no choices (e.g. a safety block)", { choices: [] }],
+    ["a null content", { choices: [{ message: { content: null } }] }],
+  ])("counts an answer with %s as a failed check, not an error", async (_, body) => {
+    vi.stubGlobal("fetch", async () => Response.json(body));
+    const r = await rankWithLlm(resp, state, conn);
+    expect(r).toMatchObject({ mode: "rule-only", llmCheckFailed: true });
+    expect(r.error).toBeUndefined();
+  });
+
+  it("cites a repeated fact id once, and trims the why", async () => {
+    const t = { id: "t:1>2", why: "Better fixtures.", factIds: ["pl:1", "pl:1"] };
+    answer({ ...valid, transfers: [valid.transfers[0], t, valid.transfers[2]], captain: { ...valid.captain, why: "  Home game.  " } });
+    const r = await rankWithLlm(resp, state, conn);
+    expect(r.transfers[1].evidence.map((e) => e.factId)).toEqual(["pl:1", "pl:1", "fx:1"]); // the card's own two lines, not four
+    expect(r.captain.why).toBe("Home game.");
+  });
+
+  it("asks for as many transfers as there are cards when there are fewer than 3", async () => {
+    const two: SuggestResponse = { ...resp, cards: { ...resp.cards, transfers: [resp.cards.transfers[0], resp.cards.transfers[4]] } };
+    const fetch = answer({ ...valid, transfers: valid.transfers.slice(0, 2) }); // roll, t:1>2
+    const r = await rankWithLlm(two, state, conn);
+    expect(r.mode).toBe("llm");
+    expect(r.transfers.map((t) => [t.id, t.rank])).toEqual([["roll", 1], ["t:1>2", 2]]);
+    const body = JSON.parse(String(fetch.mock.calls[0][1]?.body));
+    expect(body.response_format.json_schema.schema.properties.transfers).toMatchObject({ minItems: 2, maxItems: 2 });
+    expect(body.messages[0].content).toContain("transfers: exactly 2 distinct ids");
+    expect(ruleOnly(two).transfers.map((t) => t.id)).toEqual(["t:1>2", "roll"]);
+  });
+
   it("asks for no chip when none is left, and ranks without one", async () => {
     const fetch = answer({ transfers: valid.transfers, captain: valid.captain });
     const r = await rankWithLlm({ ...resp, cards: { ...resp.cards, chips: [] } }, state, conn);
@@ -200,6 +235,14 @@ describe("rankWithLlm", () => {
     answer({}, 429);
     const r = await rankWithLlm(resp, state, conn);
     expect(r).toMatchObject({ mode: "rule-only", llmCheckFailed: false, error: "Gemini's free limit reached, try later" });
+  });
+
+  it.each([401, 403])("reads a %i as a rejected key, with no retry", async (status) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response("", { status }));
+    vi.stubGlobal("fetch", fetch);
+    const r = await rankWithLlm(resp, state, conn);
+    expect(r).toMatchObject({ mode: "rule-only", llmCheckFailed: false, error: "Your Gemini key was rejected" });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("reads Gemini's 400 'Please pass a valid API key' as a rejected key", async () => {
@@ -235,6 +278,70 @@ describe("rankWithLlm", () => {
     expect(r).toMatchObject({ mode: "rule-only", llmCheckFailed: false, error: "Gemini is unavailable" });
   });
 
+  it.each([
+    ["a network failure", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["a retired model (404)", async () => new Response("no longer available to new users", { status: 404 })],
+  ])("retries %s once on the lite model", async (_, impl) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(impl);
+    vi.stubGlobal("fetch", fetch);
+    expect(await rankWithLlm(resp, state, conn)).toMatchObject({ mode: "rule-only", error: "Gemini is unavailable" });
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).model)).toEqual(["gemini-2.5-flash", FALLBACK_MODEL]);
+  });
+
+  it("does not retry when the chosen model is the lite model already", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response("busy", { status: 503 }));
+    vi.stubGlobal("fetch", fetch);
+    const r = await rankWithLlm(resp, state, { ...conn, model: "gemini-3.1-flash-lite" });
+    expect(r).toMatchObject({ mode: "rule-only", error: "Gemini is unavailable" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the limit message when the retry hits a 429", async () => {
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response("busy", { status: 503 }))
+      .mockResolvedValueOnce(new Response("", { status: 429 })));
+    const r = await rankWithLlm(resp, state, conn);
+    expect(r).toMatchObject({ mode: "rule-only", llmCheckFailed: false, error: "Gemini's free limit reached, try later" });
+    expect(r.model).toBeUndefined();
+  });
+
+  it("sends exactly the allowed fields: public FPL data and the formatted candidates", async () => {
+    const fetch = answer(valid);
+    await rankWithLlm(resp, state, conn);
+    const body = String(fetch.mock.calls[0][1]?.body);
+    const p = JSON.parse(JSON.parse(body).messages[1].content);
+    const meta = "(ARS · Midfielder · £7.0m)";
+    const gain = "+2.0 (estimated points over next 3 GWs)";
+    expect(Object.keys(p)).toEqual(["goal", "gameweek", "bank", "freeTransfers", "chipsLeft", "squad", "candidates", "facts", "pastCases", "profile"]);
+    expect(p.squad).toEqual([{ name: "E. Player", pos: "MID", club: "MUN", sell: 6.9, epNext: 5.1, status: "fit", chance: null }]);
+    expect(p.facts[0]).toEqual({ id: "fx:1", text: "fact fx:1" });
+    expect(p.candidates.transfers[0]).toEqual({
+      id: "t:1>2", confidence: 0.6, factIds: ["fx:1", "pl:1", "pl:1"], sell: `A. Out ${meta}`, buy: `B. In ${meta}`, gain, hit: 0, bankAfter: 1, ftNextGw: 0,
+    });
+    expect(p.candidates.transfers[4]).toEqual({
+      id: "roll", confidence: 0.6, factIds: [], roll: `Save the transfer ${meta}`, gain, hit: 0, bankAfter: 1, ftNextGw: 0,
+    });
+    expect(p.candidates.captains[0]).toEqual({
+      id: "c:1", confidence: 0.6, factIds: ["pl:1"], captain: `C. Cap ${meta}`, vice: `D. Vice ${meta}`, points: "6.1 (expected points)",
+    });
+    expect(p.candidates.chips).toEqual([{ id: "chip:bboost:hold", confidence: 0.6, factIds: [], hold: `Hold ${meta}`, play: `Play ${meta}`, note: "" }]);
+    // past[].captain, the deadline, squad value and purchase price stay out.
+    for (const leak of ["Haaland", "2026-10-17T10:00:00Z", "101.2", "6.8"]) expect(body).not.toContain(leak);
+  });
+
+  it("passes the goal (null when unset), and mentions Triple Captain only when there is a chip card", async () => {
+    const sentFor = async (r: SuggestResponse, goal?: Goal) => {
+      const fetch = answer(valid);
+      await rankWithLlm(r, state, conn, goal);
+      const [system, user] = JSON.parse(String(fetch.mock.calls[0][1]?.body)).messages;
+      return { system: system.content as string, goal: JSON.parse(user.content).goal };
+    };
+    expect(await sentFor(resp, "rival")).toMatchObject({ goal: "rival", system: expect.stringContaining("chip:3xc:play") });
+    const none = await sentFor({ ...resp, cards: { ...resp.cards, chips: [] } });
+    expect(none.goal).toBeNull();
+    expect(none.system).not.toContain("chip:3xc:play");
+  });
+
   it("sends no team id (or the key) in the payload", async () => {
     const fetch = answer(valid);
     await rankWithLlm(resp, state, conn);
@@ -244,6 +351,15 @@ describe("rankWithLlm", () => {
     expect(body).not.toContain("teamId");
     expect(body).not.toContain(conn.key);
     expect(body).not.toMatch(/overallRank|123456/);
+  });
+});
+
+describe("ruleOnly", () => {
+  it("adds no error key on the no-key path and no chip when none is left, and passes an error through", () => {
+    const r = ruleOnly({ ...resp, cards: { ...resp.cards, chips: [] } });
+    expect("error" in r).toBe(false);
+    expect(r).toMatchObject({ mode: "rule-only", llmCheckFailed: false, chip: null });
+    expect(ruleOnly(resp, false, "x")).toMatchObject({ llmCheckFailed: false, error: "x" });
   });
 });
 

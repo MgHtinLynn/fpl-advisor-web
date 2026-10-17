@@ -6,15 +6,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { AiConnection } from "@/lib/contracts";
-import { AiKeyError, firstWorkingModel, listModels, orderModels } from "@/lib/llm/client";
+import { aiErrorText, listModels, modelOptions, orderModels, testKey } from "@/lib/llm/client";
 import { clearAiConnection, saveAiConnection } from "@/lib/llm/connection";
 
 const KEYS_URL = "https://aistudio.google.com/apikey";
 const SELECT =
   "min-h-11 w-full min-w-0 rounded-md border border-input bg-card px-3 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50";
 const LINK = "inline-flex min-h-11 items-center self-start text-sm font-semibold text-info underline underline-offset-2";
-const failure = (err: unknown) =>
-  err instanceof AiKeyError ? "That key was rejected" : "Gemini is busy or unreachable right now, try again in a minute";
 const STORAGE_FAILED = "Couldn't update this browser's storage, try again";
 
 function AiStudioLink({ children }: { children: string }) {
@@ -47,7 +45,7 @@ export function ConnectAiPanel({
     let live = true;
     listModels(connectedKey).then(
       (ids) => live && setModels(orderModels(ids)),
-      (err) => live && setError(failure(err)),
+      (err) => live && setError(aiErrorText(err)),
     );
     return () => {
       live = false;
@@ -58,18 +56,14 @@ export function ConnectAiPanel({
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const k = key.trim();
+    let next: AiConnection;
     let ids: string[];
-    let model: string;
     try {
-      // A listed model can still be retired for new keys or overloaded, so save the first one that answers.
-      ids = orderModels(await listModels(k));
-      model = await firstWorkingModel(k, ids);
+      ({ conn: next, models: ids } = await testKey(key));
     } catch (err) {
       setBusy(false);
-      return setError(failure(err));
+      return setError(aiErrorText(err));
     }
-    const next: AiConnection = { provider: "gemini", key: k, model };
     try {
       await saveAiConnection(next);
     } catch {
@@ -90,6 +84,7 @@ export function ConnectAiPanel({
     try {
       await saveAiConnection(next);
       onChange(next);
+      setError(null); // an earlier storage failure is over
     } catch {
       setError(STORAGE_FAILED);
     }
@@ -109,7 +104,7 @@ export function ConnectAiPanel({
     statusRef.current?.focus(); // the Disconnect button is gone
   }
 
-  const options = connection && (models?.includes(connection.model) ? models : [connection.model, ...(models ?? [])]);
+  const options = connection && modelOptions(connection.model, models);
 
   return (
     <section aria-labelledby="ai-h" className="flex flex-col gap-3.5 rounded-xl border bg-card p-5">

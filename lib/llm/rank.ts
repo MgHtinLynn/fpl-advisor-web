@@ -12,7 +12,7 @@ import type {
   SuggestResponse,
   TransferSuggestion,
 } from "../contracts";
-import { AiKeyError, AiLimitError, AiUnavailableError, chatCompletion, FALLBACK_MODEL, type ChatMessage } from "./client";
+import { aiErrorText, AiUnavailableError, chatCompletion, FALLBACK_MODEL, type ChatMessage } from "./client";
 
 /** The suggestion fields rank decides; the dashboard adds id, gw, createdAt, trigger and playerIds. */
 export type Ranking = Pick<Suggestion, "mode" | "llmCheckFailed" | "transfers" | "captain" | "chip" | "model"> & {
@@ -99,10 +99,6 @@ ${chip ? '- chip: 1 id from candidates.chips. "chip:3xc:play" triples the captai
 For each pick give "why": at most 2 short sentences in plain English, and "factIds": ids copied from "facts" that support it. Cite no other ids.
 Respect the manager's goal: "rank" means protect their overall rank (prefer safe, widely owned picks); "rival" means chase a league rival (accept more risk for upside); null means balance both.`;
 
-const LIMIT = "Gemini's free limit reached, try later";
-const KEY = "Your Gemini key was rejected";
-const UNAVAILABLE = "Gemini is unavailable";
-
 /** The checked card with the AI's why, and its cited facts first (added from facts when the card lacks them). */
 function resolve<T extends SuggestionBase>(cards: T[], c: Choice, facts: Map<string, Fact>): T | undefined {
   const card = cards.find((x) => x.id === c.id);
@@ -178,7 +174,8 @@ export async function rankWithLlm(
     try {
       content = await ask(model);
     } catch (err) {
-      // Overloaded (503) or too slow: one retry on the fast lite model before falling back to rules.
+      // Unavailable (retired 404, overloaded 503, other errors, unreachable or too slow): one retry on the fast lite
+      // model before falling back to rules.
       if (!(err instanceof AiUnavailableError) || model === FALLBACK_MODEL || signal?.aborted) throw err;
       model = FALLBACK_MODEL;
       content = await ask(model);
@@ -186,6 +183,6 @@ export async function rankWithLlm(
     const picked = check(content, resp, n, hasChip);
     return picked ? { mode: "llm", llmCheckFailed: false, model, ...picked } : ruleOnly(resp, true);
   } catch (err) {
-    return ruleOnly(resp, false, err instanceof AiLimitError ? LIMIT : err instanceof AiKeyError ? KEY : UNAVAILABLE);
+    return ruleOnly(resp, false, aiErrorText(err));
   }
 }
