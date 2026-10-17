@@ -138,6 +138,13 @@ export const rechecksOf = (s: Suggestion) =>
     }),
   );
 
+/** The moves the state route applies: transfers and chips (a captain move changes neither squad nor cards). */
+export const serverMoves = (ms: PendingMove[]) => ms.filter((m) => m.chip != null || (m.outId != null && m.inId != null));
+export const movesKey = (ms: PendingMove[]) =>
+  serverMoves(ms)
+    .map((m) => m.label)
+    .join("|");
+
 export const sameMove = (a: PendingMove, b: PendingMove) =>
   a.label === b.label || (a.outId != null && a.outId === b.outId && a.inId === b.inId);
 

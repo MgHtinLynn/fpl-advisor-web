@@ -9,7 +9,9 @@ export type AdvisorPlayer = Pick<
   "id" | "name" | "club" | "teamId" | "pos" | "price" | "sell" | "purchase" | "slot" | "epNext" | "minutes" | "chance" | "status" | "statusLabel"
 >;
 /** The state fields the advisor reads; a full ManagerState fits. */
-export type AdvisorState = Pick<ManagerState, "gw" | "bank" | "freeTransfers" | "chipsLeft"> & { squad: AdvisorPlayer[] };
+export type AdvisorState = Pick<ManagerState, "gw" | "bank" | "freeTransfers" | "chipsLeft" | "pendingChip"> & {
+  squad: AdvisorPlayer[];
+};
 
 /** players.position 1–4. */
 export const POS = [undefined, "GK", "DEF", "MID", "FWD"] as const;
@@ -216,7 +218,7 @@ function chipValue(ctx: Ctx, chip: ChipName, i: number): ChipValue {
 
 /** Play now vs the best later gameweek of the current half, per chip left; plus the half's first double. */
 export function chips(ctx: Ctx) {
-  const { gw, chipsLeft } = ctx.state;
+  const { gw, chipsLeft, pendingChip } = ctx.state;
   const end = halfEnd(gw);
   let span = 0; // gameweeks gw..end that the Kg knows
   while (gw + span <= end && ctx.kg.gameweeks.has(gw + span)) span++;
@@ -228,7 +230,8 @@ export function chips(ctx: Ctx) {
   }
 
   const lastChance = chipsLeft.length >= end - gw + 1;
-  const candidates = chipsLeft.map((chip): ChipCandidate => {
+  // One chip per gameweek: with one already marked as played, there is nothing to decide.
+  const candidates = (pendingChip ? [] : chipsLeft).map((chip): ChipCandidate => {
     const now = chipValue(ctx, chip, 0);
     let later: ChipCandidate["later"] = null;
     for (let i = 1; i < span; i++) {

@@ -32,6 +32,7 @@ const stateSchema = z.object({
     .array(z.enum(["wildcard", "freehit", "bboost", "3xc"]))
     .max(4)
     .refine((c) => new Set(c).size === c.length, "duplicate chip"),
+  pendingChip: z.enum(["wildcard", "freehit", "bboost", "3xc"]).optional(),
   squad: z
     .array(playerSchema)
     .length(15)

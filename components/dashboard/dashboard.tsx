@@ -20,6 +20,7 @@ import type {
 } from "@/lib/contracts";
 import {
   cardsOf,
+  movesKey,
   playerNames,
   rechecksFromChanges,
   rechecksOf,
@@ -261,9 +262,8 @@ export function Dashboard() {
   function changePending(next: PendingMove[]) {
     setPending(next);
     void write("pending", next);
-    // The state route overlays transfers only, so a captain or chip move leaves the squad (and the cards) as they are.
-    const transfers = (ms: PendingMove[]) => ms.flatMap((m) => (m.outId != null && m.inId != null ? [m.label] : []));
-    if (transfers(next).join("|") === transfers(pending).join("|")) return;
+    // The state route overlays transfers and chips, so a captain move leaves the squad (and the cards) as they are.
+    if (movesKey(next) === movesKey(pending)) return;
     lastResp.current = null; // that answer was for the old squad
     void task(async (live) => {
       const st = await fetchState(next);

@@ -23,7 +23,16 @@ export type Player = {
 };
 
 /** A move the manager made (or will make) in the FPL app; applied on top of the last deadline's squad. */
-export type PendingMove = { label: string; out?: string; in?: string; outId?: number; inId?: number; gw?: number };
+export type PendingMove = {
+  label: string;
+  out?: string;
+  in?: string;
+  outId?: number;
+  inId?: number;
+  gw?: number;
+  /** Set on a "Play <chip>" move. */
+  chip?: ChipName;
+};
 export type Decision = "accepted" | "rejected";
 export type Goal = "rank" | "rival";
 /** One line of a "Why?" list. factId points into SuggestResponse.facts. */
@@ -119,6 +128,8 @@ export type ManagerState = {
   squadValue: number;
   /** Chips still playable in the current half of the season. */
   chipsLeft: ChipName[];
+  /** A chip marked as played this gameweek (FPL allows one chip per gameweek); it is no longer in chipsLeft. */
+  pendingChip?: ChipName;
   /** 15 players, pending moves applied. */
   squad: SquadPlayer[];
   past: PastGw[];

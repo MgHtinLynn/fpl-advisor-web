@@ -344,7 +344,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
         margin: Math.abs(now.value - laterValue),
         minutes: minutes.length ? Math.min(...minutes) : null,
       }),
-      move: play ? { label: `Play ${name}`, gw } : undefined,
+      move: play ? { label: `Play ${name}`, gw, chip } : undefined,
       evidence: [
         ev(CHIP_SRC[chip], playText, scoring ? EST_META : "FPL status · knowledge graph · team → fixtures", now.players[0] && player(now.players[0])),
         ev(

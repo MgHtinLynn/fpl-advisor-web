@@ -127,6 +127,10 @@ describe("chipsLeft", () => {
     expect(chipsLeft([{ name: "3xc", event: 19 }], 19)).toEqual(["wildcard", "freehit", "bboost"]);
     expect(chipsLeft([{ name: "3xc", event: 19 }], 20)).toContain("3xc");
   });
+  it("forbids Free Hit in consecutive gameweeks, across the GW19/20 reset too", () => {
+    expect(chipsLeft([{ name: "freehit", event: 19 }], 20)).not.toContain("freehit");
+    expect(chipsLeft([{ name: "freehit", event: 19 }], 21)).toContain("freehit");
+  });
   it("opens Wildcard and Free Hit from GW2", () => {
     expect(chipsLeft([], 1)).toEqual(["bboost", "3xc"]);
   });
@@ -154,6 +158,14 @@ describe("pending overlay", () => {
     expect(s.bank).toBe(8.4);
     expect(s.freeTransfers).toBe(0);
     expect(s.squadValue).toBe(30.6);
+  });
+
+  it("applies a chip marked as played whatever the move order: Wildcard transfers stay free", () => {
+    const wc: PendingMove = { label: "Play Wildcard", gw: 7, chip: "wildcard" };
+    for (const order of [[wc, ...moves], [...moves, wc]]) {
+      expect(build(order)).toMatchObject({ pendingApplied: 3, freeTransfers: 2, pendingChip: "wildcard" });
+      expect(build(order).chipsLeft).not.toContain("wildcard");
+    }
   });
 
   it("changes nothing when every move is already live", () => {

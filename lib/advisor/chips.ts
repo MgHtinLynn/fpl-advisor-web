@@ -10,10 +10,12 @@ export const CHIP_RULES: Record<ChipName, [from: number, to: number][]> = {
 
 export const isChip = (name: string | null | undefined): name is ChipName => !!name && Object.hasOwn(CHIP_RULES, name);
 
-/** Chips still playable at `gw`: its window is open and the chip was not played earlier in that window. */
+/** Chips still playable at `gw`: its window is open and the chip was not played earlier in that window. FPL's rules
+ *  page also forbids Free Hit in consecutive gameweeks (GW19 then GW20), which bootstrap's windows don't show. */
 export function chipsLeft(played: { name: string; event: number }[], gw: number): ChipName[] {
   return (Object.keys(CHIP_RULES) as ChipName[]).filter((chip) => {
     const window = CHIP_RULES[chip].find(([from, to]) => gw >= from && gw <= to);
+    if (chip === "freehit" && played.some((p) => p.name === chip && p.event === gw - 1)) return false;
     return !!window && !played.some((p) => p.name === chip && p.event >= window[0] && p.event <= window[1]);
   });
 }

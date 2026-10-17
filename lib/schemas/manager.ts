@@ -10,6 +10,7 @@ export const pendingMoveSchema = z.object({
   outId: id.optional(),
   inId: id.optional(),
   gw: z.number().int().min(1).max(38).optional(),
+  chip: z.enum(["wildcard", "freehit", "bboost", "3xc"]).optional(),
 }) satisfies z.ZodType<PendingMove>;
 
 export const managerStateRequestSchema = z.object({

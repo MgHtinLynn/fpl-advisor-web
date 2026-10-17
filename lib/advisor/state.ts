@@ -109,6 +109,11 @@ export function buildManagerState(
   }));
   let bank = squadPicks.entry_history.bank;
   let ft = freeTransfers(history, gw);
+  // A chip marked as played is decided before the transfers, so move order doesn't matter: in a Wildcard or
+  // Free Hit week every transfer is free.
+  const left = chipsLeft(history.chips, gw);
+  const pendingChip = pending.find((m) => m.chip && left.includes(m.chip))?.chip;
+  const freeWeek = pendingChip === "wildcard" || pendingChip === "freehit";
 
   // Pending overlay: moves made in the FPL app since the last deadline. A move the live picks already show
   // (its player in is in the squad) is skipped, and so is one that cannot apply (out missing, unknown or
@@ -121,7 +126,7 @@ export function buildManagerState(
     if (i < 0 || !incoming || incoming.position !== squad[i].type || squad.some((s) => s.id === m.inId)) continue;
     const cost = incoming.now_cost ?? 0;
     bank -= cost - sellOf(squad[i]);
-    ft = Math.max(0, ft - 1);
+    if (!freeWeek) ft = Math.max(0, ft - 1);
     squad[i] = { ...squad[i], id: m.inId, purchase: cost, captain: false, vice: false, pending: true };
     pendingApplied++;
   }
@@ -184,7 +189,8 @@ export function buildManagerState(
     bank: bank / 10,
     freeTransfers: ft,
     squadValue: squad.reduce((sum, s) => sum + sellOf(s), 0) / 10,
-    chipsLeft: chipsLeft(history.chips, gw),
+    chipsLeft: left.filter((c) => c !== pendingChip),
+    pendingChip,
     squad: squad.map(toPlayer),
     past,
     pendingApplied,
