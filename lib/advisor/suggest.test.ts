@@ -288,6 +288,9 @@ describe("transfers", () => {
     expect(fh.find((c) => c.id === "t:9>102")?.evidence.find((e) => e.src === "FPL rules")?.text).toBe(
       "Free in your Free Hit week, so you keep your 2 free transfers.",
     );
+    // Still 5 at most: a Wildcard week with 5 banked carries 5, not 6.
+    const five = run({ pendingChip: "wildcard", chipsLeft: ["freehit", "bboost", "3xc"], freeTransfers: 5 }).cards.transfers;
+    for (const c of five) expect(c.ftAfter).toBe(5);
   });
 
   it("scores a bench sale against the weakest starter in his position, since bench points don't count", () => {
@@ -388,8 +391,11 @@ describe("captain", () => {
     const caps = run({ squad: doubled }, DDD_DOUBLE).cards.captains;
     expect(caps[0]).toMatchObject({ id: "c:10", points: "20.0" });
     expect(caps[0].captain.meta).toContain(" + ");
-    const out = run({ squad: SQUAD.map((p) => (p.id === 13 ? { ...p, status: "out" as const } : p)) }).cards.captains;
-    expect(out.map((c) => c.id)).not.toContain("c:13");
+    // 25: FPL's 'd' under 50% wears the out badge too, and still no captaincy (his chance only counts for points).
+    for (const chance of [null, 25]) {
+      const out = run({ squad: SQUAD.map((p) => (p.id === 13 ? { ...p, status: "out" as const, chance } : p)) }).cards.captains;
+      expect(out.map((c) => c.id)).not.toContain("c:13");
+    }
   });
 
   it("never offers a bench player, and a starter whose club blanks scores 0", () => {
@@ -447,9 +453,11 @@ describe("chips", () => {
   });
 
   it("plays Wildcard from 4 players to fix and Free Hit from 3 blanking starters, even when now beats later", () => {
-    const out = (ids: number[]) => SQUAD.map((p) => (ids.includes(p.id) ? { ...p, status: "out" as const, chance: 0 } : p));
-    const wildcard = (ids: number[]) => run({ squad: out(ids) }).cards.chips.find((c) => c.id.startsWith("chip:wildcard"));
+    const out = (ids: number[], chance = 0) => SQUAD.map((p) => (ids.includes(p.id) ? { ...p, status: "out" as const, chance } : p));
+    const wildcard = (ids: number[], chance?: number) =>
+      run({ squad: out(ids, chance) }).cards.chips.find((c) => c.id.startsWith("chip:wildcard"));
     expect(wildcard([1, 3, 4, 5])?.id).toBe("chip:wildcard:play");
+    expect(wildcard([1, 3, 4, 5], 25)?.id).toBe("chip:wildcard:play"); // FPL's 'd' under 50% wears the out badge: to fix
     expect(wildcard([1, 3, 4])).toMatchObject({ id: "chip:wildcard:hold", hold: { meta: "Not worth playing yet: 3 players to fix now." } });
     const blank = ROUND.filter((f) => f.id !== 72); // GW7: EEE and FFF don't play, so starters P11 and P14 have no match
     expect(run({}, blank).cards.chips.find((c) => c.id.startsWith("chip:freehit"))).toMatchObject({

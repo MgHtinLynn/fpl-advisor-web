@@ -314,6 +314,11 @@ describe("squad enrichment", () => {
       hit: 0,
     });
     expect(s.past[1].captain).toBeNull();
+    // A 4-point hit in GW3 (2 transfers, 1 free) and a chip name FPL may add later in GW4.
+    const current = history.current.map((h) => (h.event === 3 ? { ...h, event_transfers: 2, event_transfers_cost: 4 } : h));
+    const chips = [...history.chips, { name: "manager", event: 4 }];
+    const hit = buildManagerState(kg, { history: { current, chips }, transfers, picks }, []);
+    expect(hit.past.slice(2, 4)).toMatchObject([{ gw: 3, hit: 4 }, { gw: 4, hit: 0, chip: null }]);
   });
 
   it("advises on the squad from before a Free Hit week (it reverts)", () => {
