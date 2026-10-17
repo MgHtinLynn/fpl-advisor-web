@@ -26,18 +26,21 @@ export async function POST(request: Request) {
       await Promise.all(picksGws(history).map(async (gw) => [gw, await fetchPicks(teamId, gw)] as const)),
     );
     // A manager who joined after GW1 paid that gameweek's prices for players never transferred in since
-    // (up to 15 element-summary calls).
+    // (up to 15 element-summary calls). ponytail: 5 at a time, under Workers' 6 open connections, so queued
+    // calls don't spend their 10 s timeout waiting for a connection.
     const joined = Math.min(...history.current.map((h) => h.event));
     const bought = new Set(transfers.map((t) => t.element_in));
     const squad = joined > 1 ? (squadPicksOf(history, picks)?.picks ?? []) : [];
     const unpriced = squad.map((p) => p.element).filter((id) => !bought.has(id));
     const joinPrices = new Map<number, number>();
-    await Promise.all(
-      unpriced.map(async (id) => {
-        const price = await fetchPriceAt(id, joined);
-        if (price != null) joinPrices.set(id, price);
-      }),
-    );
+    for (let i = 0; i < unpriced.length; i += 5) {
+      await Promise.all(
+        unpriced.slice(i, i + 5).map(async (id) => {
+          const price = await fetchPriceAt(id, joined);
+          if (price != null) joinPrices.set(id, price);
+        }),
+      );
+    }
     return json(buildManagerState(kg, { history, transfers, picks, joinPrices }, pending));
   } catch (err) {
     if (err instanceof FplNotFoundError) return fail(404, "Team not found — check your team ID", "not_found");

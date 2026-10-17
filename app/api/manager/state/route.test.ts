@@ -27,6 +27,14 @@ const tables: Record<string, unknown[]> = {
 
 const urls: string[] = [];
 let fplStatus = 200;
+let inFlight = 0;
+let maxInFlight = 0; // element-summary calls open at once
+const slow = async (res: Response) => {
+  maxInFlight = Math.max(maxInFlight, ++inFlight);
+  await new Promise((r) => setTimeout(r, 5));
+  inFlight--;
+  return res;
+};
 const reply = (body: unknown, status = 200) => Response.json(body, { status });
 
 function fakeFetch(input: string | URL | Request) {
@@ -48,7 +56,7 @@ function fakeFetch(input: string | URL | Request) {
   if (url.pathname.endsWith("/transfers/")) return reply([]);
   const gw = url.pathname.match(/event\/(\d+)\/picks/)?.[1];
   if (gw) return reply({ active_chip: null, entry_history: { event: Number(gw), bank: 0 }, picks });
-  if (url.pathname.includes("element-summary")) return reply({ history: [{ round: 2, value: 50 }] });
+  if (url.pathname.includes("element-summary")) return slow(reply({ history: [{ round: 2, value: 50 }] }));
   throw new Error(`unexpected fetch ${url.pathname}`);
 }
 
@@ -70,6 +78,7 @@ describe("manager/state at GW38", () => {
     const fpl = urls.filter((u) => u.startsWith("https://fantasy.premierleague.com/"));
     expect(fpl.filter((u) => u.includes("/picks/"))).toHaveLength(5);
     expect(fpl.filter((u) => u.includes("element-summary"))).toHaveLength(15);
+    expect(maxInFlight).toBeLessThanOrEqual(5); // Workers allow 6 open connections
     expect(fpl).toHaveLength(22);
     expect(urls).toHaveLength(28);
     expect(state.past).toHaveLength(36);
