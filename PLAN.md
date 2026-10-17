@@ -272,8 +272,8 @@ All routes are `POST` with a zod-checked body and never call an LLM. The team ID
 
 **`/api/manager/state`**
 - **Request:** `{ teamId, pending[] }`
-  - `pending = { gw, kind: "transfer" | "captain" | "chip", outId?, inId?, captainId?, chip? }`
-- **Response:** `{ gw, squad[], bank, freeTransfers, chipsLeft, past[] }`
+  - `pending = { label, out?, in?, outId?, inId?, gw?, chip?, inCost?, outSell? }` (transfer and chip moves only, at most 40; `inCost`/`outSell` are the tenths prices when the move was made)
+- **Response:** `{ gw, deadline, gws, squad[], bank, freeTransfers, squadValue, chipsLeft, pendingChip?, past[], pendingApplied }`
   - `squad[]`: selling price, club, position, availability, next 5 fixtures with blank/double flags
   - `past[] = { gw, points, overallRank, bank, transfers: {outId, inId, inCost}[], hit, captainId, chip? }`
 - **Behaviour:**
@@ -284,8 +284,8 @@ All routes are `POST` with a zod-checked body and never call an LLM. The team ID
 
 **`/api/suggest`**
 - **Request:** `{ state, feedback[], goal?, trigger: "initial" | "reconsideration" | "pending" }`
-  - The client posts back the state from `/api/manager/state`, so the team ID never reaches this route. This replaces ARCHITECTURE §4's `{teamId, pending[], …}`; I'll update §4 to match.
-- **Response:** `{ gw, createdAt, candidates[], facts[], cases[], profile, question?, ruleOnly: { transfers: Card[3], captain: Card & {viceId}, chip: Card & {play} } }`. The browser then:
+  - The client posts back the state from `/api/manager/state`, so the team ID never reaches this route. This replaces ARCHITECTURE §4's old `{teamId, pending[], …}`. While the KG is behind the deadline (its next gameweek ≠ `state.gw`), the route answers 503 `kg_unavailable`.
+- **Response:** `{ gw, createdAt, facts[], cards: { transfers[], captains[], chips[] }, cases[], profile }`, every list in rule order (the first 3 transfers sell and buy different players). The browser then:
   1. asks the user's LLM to rank `candidates` with `facts`
   2. checks the answer
   3. stores the final `{ …cards, mode: "llm" | "rule-only", llmCheckFailed }` as the suggestion
