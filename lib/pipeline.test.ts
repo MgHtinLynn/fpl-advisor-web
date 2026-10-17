@@ -1,14 +1,15 @@
 // The seam between the parts: /api/manager/state's output, posted back as JSON to /api/suggest, ranked by rules
 // and stored by the dashboard. Real KG snapshot of 15 Oct 2026 (GW7 next), a legal 15-player GW1 squad.
-import { describe, expect, it } from "vitest";
-import type { PendingMove } from "./contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PastGw, PendingMove, Suggestion, SuggestionBase } from "./contracts";
 import { buildManagerState } from "./advisor/state";
 import { suggest } from "./advisor/suggest";
-import { rechecksFromChanges, toSuggestion, withRechecks } from "./dashboard/suggestions";
+import { cardPlayerIds, chipPick, rechecksFromChanges, toSuggestion, withRechecks } from "./dashboard/suggestions";
 import type { FplHistory, FplPicks } from "./fpl";
 import snapshot from "./fixtures/kg-snapshot.json";
 import { buildKg } from "./kg";
-import { ruleOnly } from "./llm/rank";
+import { decisionRows } from "./history";
+import { rankWithLlm, ruleOnly } from "./llm/rank";
 import { suggestRequestSchema } from "./schemas/suggest";
 
 const kg = buildKg({ ...snapshot, newsFacts: [] });
@@ -138,5 +139,54 @@ describe("state → suggest → rule-only → stored suggestion", () => {
     expect(stored.chip).toBeNull();
     const change = { player_id: 411, collected_at: "2026-10-16T08:00:00Z", field: "news", old_value: null, new_value: "Knock" };
     expect(withRechecks(stored, rechecksFromChanges([change], new Map([[411, "Haaland"]]))).captain.recheck).toBeTruthy();
+  });
+});
+
+describe("real cards → Gemini ranking → stored suggestion → History", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the AI's order through IndexedDB, and every reader parses the ids suggest() writes", async () => {
+    const { state, resp } = run([]);
+    const choice = (c: SuggestionBase) => ({
+      id: c.id,
+      why: `Because of ${c.id}.`,
+      factIds: c.evidence.flatMap((e) => (e.factId ? [e.factId] : [])),
+    });
+    // The AI reverses the rule-only top 3 and keeps captain and chip (Triple Captain's play card is built for captains[0]).
+    const answer = {
+      transfers: resp.cards.transfers.slice(0, 3).reverse().map(choice),
+      captain: choice(resp.cards.captains[0]),
+      chip: choice(resp.cards.chips[0]),
+    };
+    vi.stubGlobal("fetch", async () => Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
+    const ranking = await rankWithLlm(resp, state, { provider: "gemini", key: "test-key", model: "gemini-3.5-flash" });
+    expect([ranking.mode, ranking.llmCheckFailed, ranking.error]).toEqual(["llm", false, undefined]);
+    expect(ranking.transfers.map((t) => [t.id, t.rank, t.why])).toEqual(answer.transfers.map((c, i) => [c.id, i + 1, c.why]));
+
+    const stored: Suggestion = JSON.parse(JSON.stringify(toSuggestion(resp, ranking, "initial", pending)));
+    expect(stored.transfers.map((t) => t.id)).toEqual(answer.transfers.map((c) => c.id));
+
+    // "t:<out>><in>" and "c:<id>" name the same players as the card's move and captain.
+    for (const t of stored.transfers) expect(cardPlayerIds(t).slice(0, 2)).toEqual([t.move!.outId, t.move!.inId]);
+    expect(cardPlayerIds(stored.captain)[0]).toBe(Number(stored.captain.id.slice("c:".length)));
+    // "chip:<name>:play|hold" says which option the card suggests.
+    const chip = stored.chip!;
+    expect(chipPick(chip)[0]).toBe(chip.id.endsWith(":play") ? chip.play : chip.hold);
+
+    // History scores a transfer from its id: each player bought scores 9 in the gameweek, each sold 2, no hit.
+    const past: PastGw[] = [
+      { gw: stored.gw, points: 60, overallRank: 1, bank: 0, transfers: [], hit: 0, captainId: null, captain: null, chip: null },
+    ];
+    const week = new Map(stored.transfers.flatMap((t) => [[t.move!.inId!, 9], [t.move!.outId!, 2]] as const));
+    const rows = decisionRows([stored], [], past, new Map([[stored.gw, week]]));
+    expect(rows.map((r) => [r.kind, r.rank, r.after1.value])).toEqual([
+      ["transfer", 1, 7],
+      ["transfer", 2, 7],
+      ["transfer", 3, 7],
+      ["captain", undefined, null], // the record names no captain for the week, so there is nothing to compare
+      ["chip", undefined, null],
+    ]);
   });
 });
