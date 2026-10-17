@@ -63,7 +63,11 @@ export type FplPicks = z.infer<typeof picksSchema>;
 const BASE = "https://fantasy.premierleague.com/api/";
 const HEADERS = { "User-Agent": "Mozilla/5.0 (fpl-advisor; KMUTT student project)" };
 
-async function get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+/** Retries one request's FPL calls may still spend, so together they stay within Workers' 50 subrequests. Each
+ *  call retries a 429/5xx once at most. */
+export type Retries = { left: number };
+
+async function get<T>(path: string, schema: z.ZodType<T>, retries: Retries): Promise<T> {
   for (let retried = false; ; retried = true) {
     let res: Response | undefined;
     let body: unknown;
@@ -73,7 +77,8 @@ async function get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
       if (!res.ok) await res.body?.cancel().catch(() => {});
       if (res.status === 404) throw new FplNotFoundError("FPL has no such team");
       if (res.status === 429 || res.status >= 500) {
-        if (retried) throw new FplBusyError(`FPL answered ${res.status}`);
+        if (retried || retries.left <= 0) throw new FplBusyError(`FPL answered ${res.status}`);
+        retries.left--;
         await new Promise((r) => setTimeout(r, 500));
         continue;
       }
@@ -88,12 +93,21 @@ async function get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
   }
 }
 
-export const fetchHistory = (teamId: string) => get(`entry/${teamId}/history/`, historySchema);
-export const fetchTransfers = (teamId: string) => get(`entry/${teamId}/transfers/`, transfersSchema);
-export const fetchPicks = (teamId: string, gw: number) => get(`entry/${teamId}/event/${gw}/picks/`, picksSchema);
+export const fetchHistory = (teamId: string, retries: Retries) => get(`entry/${teamId}/history/`, historySchema, retries);
+export const fetchTransfers = (teamId: string, retries: Retries) =>
+  get(`entry/${teamId}/transfers/`, transfersSchema, retries);
+// Picks and element-summary are only asked for what history/ and picks named, so their 404 is FPL mid-update,
+// never an unknown team.
+export const fetchPicks = (teamId: string, gw: number, retries: Retries) =>
+  get(`entry/${teamId}/event/${gw}/picks/`, picksSchema, retries).catch((err) => {
+    throw err instanceof FplNotFoundError ? new FplBusyError("FPL answered 404") : err;
+  });
 
-/** A player's price (tenths) at his first match of gameweek `gw` or later; null when he has none. */
-export async function fetchPriceAt(playerId: number, gw: number) {
-  const { history } = await get(`element-summary/${playerId}/`, summarySchema);
-  return history.find((h) => h.round >= gw)?.value ?? null;
+/** A player's price (tenths) at his first match of gameweek `gw` or later; null when he has none (or no summary). */
+export async function fetchPriceAt(playerId: number, gw: number, retries: Retries) {
+  const summary = await get(`element-summary/${playerId}/`, summarySchema, retries).catch((err) => {
+    if (err instanceof FplNotFoundError) return null;
+    throw err;
+  });
+  return summary?.history.find((h) => h.round >= gw)?.value ?? null;
 }

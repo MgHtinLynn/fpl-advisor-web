@@ -14,7 +14,8 @@ function client() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) throw new KgUnavailableError("Supabase URL or publishable key is not set");
-  return createClient<Database>(url, key, { auth: { persistSession: false } });
+  // No postgrest-js retries (up to 3 per GET, 1–4 s apart): each would be one more of the state call's 50 subrequests.
+  return createClient<Database>(url, key, { auth: { persistSession: false }, db: { retry: false } });
 }
 
 /** The knowledge graph for the latest collector run, plus that run's time (ISO). */

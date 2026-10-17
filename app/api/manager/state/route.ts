@@ -14,16 +14,21 @@ export async function POST(request: Request) {
   const { teamId, pending } = body.data;
 
   try {
-    // Subrequests per call, at most 29 of Workers Free's 50: 2 + 5 picks (lib/advisor/state picksGws) + 15
-    // element-summary FPL calls, plus 7 Supabase queries (1 while the KG is cached). An FPL call answered 429/5xx
-    // is retried once. route.test.ts checks the count at GW38.
+    // Subrequests per call, at most Workers Free's 50: 2 + 5 picks (lib/advisor/state picksGws) + 15
+    // element-summary FPL calls, plus 7 Supabase queries (1 while the KG is cached; never retried) make 29, so FPL
+    // calls answered 429/5xx share 21 retries, one per call at most. route.test.ts checks the count at GW38.
     // ponytail: FPL is re-fetched on every call. Cache past[] in IndexedDB if FPL starts rate-limiting.
-    const [{ kg }, history, transfers] = await Promise.all([loadKg(), fetchHistory(teamId), fetchTransfers(teamId)]);
+    const retries = { left: 21 };
+    const [{ kg }, history, transfers] = await Promise.all([
+      loadKg(),
+      fetchHistory(teamId, retries),
+      fetchTransfers(teamId, retries),
+    ]);
     if (!history.current.length) {
       return fail(404, "This team has no picks yet — come back after its first deadline", "no_picks");
     }
     const picks = new Map(
-      await Promise.all(picksGws(history).map(async (gw) => [gw, await fetchPicks(teamId, gw)] as const)),
+      await Promise.all(picksGws(history).map(async (gw) => [gw, await fetchPicks(teamId, gw, retries)] as const)),
     );
     // A manager who joined after GW1 paid that gameweek's prices for players never transferred in since
     // (up to 15 element-summary calls). ponytail: 5 at a time, under Workers' 6 open connections, so queued
@@ -36,7 +41,7 @@ export async function POST(request: Request) {
     for (let i = 0; i < unpriced.length; i += 5) {
       await Promise.all(
         unpriced.slice(i, i + 5).map(async (id) => {
-          const price = await fetchPriceAt(id, joined);
+          const price = await fetchPriceAt(id, joined, retries);
           if (price != null) joinPrices.set(id, price);
         }),
       );
