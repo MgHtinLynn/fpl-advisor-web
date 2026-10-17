@@ -21,14 +21,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npx tsc --noEmit
-      - run: npm test
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm test
 
   deploy:
     needs: check
@@ -41,10 +42,11 @@ jobs:
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
     steps:
       - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: npm
+          cache: pnpm
       # The secret key has been pasted here by mistake before; it must never reach client JS.
       - name: Refuse anything but a publishable Supabase key
         run: |
@@ -53,5 +55,6 @@ jobs:
             *) echo "::error::NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY must start with sb_publishable_"; exit 1 ;;
           esac
           test -n "$NEXT_PUBLIC_SUPABASE_URL" || { echo "::error::NEXT_PUBLIC_SUPABASE_URL is empty"; exit 1; }
-      - run: npm ci
-      - run: npm run deploy
+      - run: pnpm install --frozen-lockfile
+      # `pnpm run deploy`, not `pnpm deploy`: the latter is pnpm's own workspace command.
+      - run: pnpm run deploy

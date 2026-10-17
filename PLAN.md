@@ -110,9 +110,10 @@ Our server never sees a prompt, an answer or a user's AI key. Each user's data g
 
 **Tests:** Vitest 5 in the Node environment on pure `lib/` functions (about 5 files). A curl smoke test covers the routes. No jsdom, no Playwright.
 
-**Package manager:** npm 10.9.
-- pnpm 12 blocks install scripts (esbuild, workerd) by default.
-- OpenNext has an open Turbopack path bug under pnpm.
+**Package manager:** pnpm 12.3 (your choice, 17 Oct), pinned in `package.json` `packageManager`; `package-lock.json` is gone.
+- pnpm 12 blocks install scripts by default, so `pnpm-workspace.yaml` allows them for esbuild, workerd and unrs-resolver.
+- The OpenNext Turbopack path bug under pnpm did not show: the 17 Oct deploy was built from a pnpm install and served every route.
+- Use `pnpm run deploy`, not `pnpm deploy` (that is pnpm's own workspace command).
 
 **Skipped on purpose:**
 - **No state library:** React state plus one hook over idb-keyval.
@@ -419,7 +420,7 @@ Smaller risks:
 **Phase 3 + Gemini ranking status (16 Oct):**
 - **Routes, tested live with FPL's public team 1:** `/api/manager/state` (about 1.7 s; legal 15-player squad with real selling prices, free transfers, chips and fixtures) and `/api/suggest` (69 ms; 16 transfer cards, 5 captain cards, 1 chip card, every cited fact present).
 - **Dashboard:** runs on real data (deadline, bank, free transfers, value, chips, live freshness pill, squad table, cards). Your browser stores the suggestions, feedback and pending moves. 73 tests pass.
-- **Gemini:** checked live with your key. `gemini-3.5-flash` ranked a real squad in about 9.5 s and passed every ID and fact check; `npm run test:gemini` repeats it.
+- **Gemini:** checked live with your key. `gemini-3.5-flash` ranked a real squad in about 9.5 s and passed every ID and fact check; `pnpm test:gemini` repeats it.
   - "Test and save" now saves the first preferred model that answers, because `gemini-2.5-flash` is retired for new keys.
   - An overloaded model retries once on `gemini-3.1-flash-lite`.
 - **Ranking fixes (were known weaknesses):**
@@ -430,10 +431,10 @@ Smaller risks:
 **Deploy status (17 Oct):**
 - **Live at** https://fpl-advisor-web.htinlin01.workers.dev (the first deploy was from the laptop; a custom domain from the Student Pack comes later as a `routes` entry with `custom_domain: true`).
 - **Gemini key out of the Worker:** OpenNext copies every `.env` variable into the Worker (`.open-next/cloudflare/next-env.mjs`), so `GEMINI_API_KEY` moved to `.env.gemini`. The Worker is 1.46 MiB gzipped (Free limit 3 MiB).
-- **CI/CD (`.github/workflows/deploy.yml`):** every push and PR runs `npm ci`, lint, tsc and the tests; a push to `main` also runs `npm run deploy`. Repo settings need the secret `CLOUDFLARE_API_TOKEN` and the variables `CLOUDFLARE_ACCOUNT_ID`, `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. The deploy job stops unless the key starts with `sb_publishable_`. Simulated in a clean clone: all steps pass, and with env vars only the Worker holds no `.env` values.
+- **CI/CD (`.github/workflows/deploy.yml`):** every push and PR runs `pnpm install --frozen-lockfile`, lint, tsc and the tests; a push to `main` also runs `pnpm run deploy`. Repo settings need the secret `CLOUDFLARE_API_TOKEN` and the variables `CLOUDFLARE_ACCOUNT_ID`, `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. The deploy job stops unless the key starts with `sb_publishable_`. Simulated in a clean clone: all steps pass, and with env vars only the Worker holds no `.env` values.
 - **Checks on the first deploy (version 16009fe6, unlocked; `wrangler tail` cpuTime/wallTime):**
   - **FPL from Cloudflare:** about 29 state calls over about 5 minutes (SIN and NRT colos) all returned 200 JSON. There were no 403, 429, challenge pages or rising latency. Error paths: `abc` gives 400, an unknown team gives 404, GET gives 405, and bad JSON gives 400. This doesn't yet show behaviour over a day or near a deadline. A block would reach users as an unlogged 503 `fpl_busy`.
   - **CPU (risk 1):** every API call was over 10 ms. `manager/state`: p50 56 ms, p95 190 ms (n = 8). `suggest`: p50 31 ms, p95 172 ms (n = 20). The two clusters are 12–37 ms and 140–360 ms, and the cause of the high one is unproven. The prerendered pages cost 5–14 ms. Even so, 0 of about 100 events were stopped (`outcome: ok`, no `exceededCpu`). So the 7 ms target is missed, and the Free limit was exceeded but not enforced in this run. Watch the Workers logs for `exceededCpu`; the fallback is Workers Paid ($5/month).
   - **Leaks:** none. Client JS holds only the publishable key and the Supabase URL, there are no source maps, and `/.env` and similar paths return 404. Both API routes send `cache-control: no-store`. The state response has no manager identifiers; `past[].overallRank` is the only quasi-identifier.
   - **Ceilings found:** `loadKg` selects whole tables, so PostgREST's 1,000-row default will cut `news_facts` later in the season. A state call makes 2 FPL calls plus 1 picks call per played gameweek, plus up to 15 `element-summary` calls for a late joiner. That will pass the Free limit of 50 subrequests per request in the second half of the season.
-- **Site lock:** `worker.ts` (the wrangler `main`) asks for HTTP Basic credentials before anything is served, including static files (`assets.run_worker_first`). The credentials are the Worker secrets `SITE_USER` and `SITE_PASSWORD`, set once with `npx wrangler secret put`; deploys keep them. With either unset, the site answers 503 (fails closed). Local preview reads test values from `.dev.vars`. `lib/site-lock.test.ts` covers the check.
+- **Site lock:** `worker.ts` (the wrangler `main`) asks for HTTP Basic credentials before anything is served, including static files (`assets.run_worker_first`). The credentials are the Worker secrets `SITE_USER` and `SITE_PASSWORD`, set once with `pnpm exec wrangler secret put`; deploys keep them. With either unset, the site answers 503 (fails closed). Local preview reads test values from `.dev.vars`. `lib/site-lock.test.ts` covers the check.
