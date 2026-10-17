@@ -1,4 +1,5 @@
-# Every push and PR is checked; a push to main is also deployed to Cloudflare Workers.
+# Every push and PR is checked (check: lint, types, build; test: unit tests and coverage gate);
+# a push to main is also deployed to Cloudflare Workers once both pass.
 # Needs (repo Settings → Secrets and variables → Actions):
 #   secret   CLOUDFLARE_API_TOKEN                  ("Edit Cloudflare Workers" token template)
 #   CLOUDFLARE_ACCOUNT_ID                         (variable or secret)
@@ -17,8 +18,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Lint, types and the production build: a PR that breaks the bundle fails here, not after merge.
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
@@ -29,10 +32,25 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm exec tsc --noEmit
-      - run: pnpm test
+      # No Supabase vars needed: lib/supabase.ts is null without them and no page reads it at build time.
+      - run: pnpm build
+
+  # Unit tests with the coverage gate (thresholds in vitest.config.mts). Vitest annotates failures on the PR.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:coverage
 
   deploy:
-    needs: check
+    needs: [check, test]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     env:
