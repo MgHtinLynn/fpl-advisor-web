@@ -157,6 +157,8 @@ describe("seasonRows", () => {
     expect(rows[1].captainPoints).toBe(6);
     expect(rows[0].after1).toEqual({ value: -7 });
     expect(rows[0].after3).toEqual({ value: null });
+    // The captain's week without stats yet shows "—", not a made-up 0.
+    expect(seasonRows([gwRecord(5, { captainId: 3, captain: "C" })], pts({}))[0].captainPoints).toBeNull();
   });
 
   it("gives no result without a move, the hit alone for a hit, and a Wildcard week its 3-week result", () => {
@@ -271,12 +273,13 @@ describe("summarize", () => {
         entry("rejected", "captain", false, { value: 10 }),
         entry("rejected", "transfer", true, { value: -2 }), // made anyway
         entry("ignored", "captain", undefined, { value: 3 }),
+        entry("accepted", "captain", true, { value: 0 }), // not a transfer
       ],
       null,
     );
     expect(s.accepted).toEqual({ total: 4, n: 1 });
     expect(s.rejected).toEqual({ total: 10, n: 1, note: "if you had followed it. Following it would have gained 10 points." });
-    expect(s.counts).toEqual({ accepted: 3, rejected: 2, ignored: 1 });
+    expect(s.counts).toEqual({ accepted: 4, rejected: 2, ignored: 1 });
     expect(s.season).toBeNull();
   });
 

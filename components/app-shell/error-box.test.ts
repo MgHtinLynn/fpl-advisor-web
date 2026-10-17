@@ -40,6 +40,7 @@ describe("toLoadError", () => {
       status: 0,
       message: CONNECTION,
     });
+    expect(toLoadError(null)).toEqual({ status: 0, message: CONNECTION }); // a bare rejection never crashes the box
   });
 
   it("keeps the route's 404 and 503 text, with a fallback when there is none", () => {
