@@ -108,7 +108,7 @@ Our server never sees a prompt, an answer or a user's AI key. Each user's data g
   - No LLM key on the server. Only local scripts read `GEMINI_API_KEY`, from `.env.gemini`: the live Gemini test and the evaluation replay, which run with your own key. It must not be in `.env`, because OpenNext copies every `.env` variable into the Worker (`.open-next/cloudflare/next-env.mjs`).
   - `.dev.vars` holds `NEXTJS_ENV=development` and local test values for the site lock (`SITE_USER`, `SITE_PASSWORD`).
 
-**Tests:** Vitest 5 in the Node environment on pure `lib/` functions (about 5 files). A curl smoke test covers the routes. No jsdom, no Playwright.
+**Tests:** Vitest 5 in the Node environment on `lib/` functions and both route handlers (FPL and Supabase stubbed with `fetch`). Logic that used to sit inside components lives in pure `lib/` functions, so it runs in Node. `pnpm test:coverage` measures `lib/` and `app/api/` and fails below the thresholds in `vitest.config.mts` (raised as coverage grows, never lowered); CI's `test` job runs it on every push and PR. No jsdom, no Playwright.
 
 **Package manager:** pnpm 12.3 (your choice, 17 Oct), pinned in `package.json` `packageManager`; `package-lock.json` is gone.
 - pnpm 12 blocks install scripts by default, so `pnpm-workspace.yaml` allows them for esbuild, workerd and unrs-resolver.
@@ -275,21 +275,21 @@ All routes are `POST` with a zod-checked body and never call an LLM. The team ID
   - `pending = { label, out?, in?, outId?, inId?, gw?, chip?, inCost?, outSell? }` (transfer and chip moves only, at most 40; `inCost`/`outSell` are the tenths prices when the move was made)
 - **Response:** `{ gw, deadline, gws, squad[], bank, freeTransfers, squadValue, chipsLeft, pendingChip?, past[], pendingApplied }`
   - `squad[]`: selling price, club, position, availability, next 5 fixtures with blank/double flags
-  - `past[] = { gw, points, overallRank, bank, transfers: {outId, inId, inCost}[], hit, captainId, chip? }`
+  - `past[] = { gw, points, overallRank, bank, transfers: {outId, inId, inCost, out, in}[], hit, captainId, captain, chip }` (`captainId` and `captain` are null before the last 5 played gameweeks, `chip` is null when none was played)
 - **Behaviour:**
-  - Fetches `/history/` and `/transfers/`, plus `/event/{gw}/picks/` for the last 5 played gameweeks (`captainId` is null before them) and, for a manager who joined after GW1, up to 15 `element-summary/{id}/` calls for joining prices. That is at most 28 subrequests with the Supabase queries, under the 50-subrequest limit.
+  - Fetches `/history/` and `/transfers/`, plus `/event/{gw}/picks/` for the last 5 played gameweeks (`captainId` is null before them) and, for a manager who joined after GW1, up to 15 `element-summary/{id}/` calls for joining prices. With the 7 Supabase queries (never retried) that is 29 subrequests; FPL calls answered 429/5xx share the other 21 as retries (one per call at most), so a call stays within the 50-subrequest limit. A 404 from `element-summary/` falls back to the season-start price, and one from `picks/` answers 503 `fpl_busy`: only `/history/` can say the team doesn't exist.
   - Purchase price = `element_in_cost` from `/transfers/`, otherwise `now_cost − cost_change_start` for the GW1 squad. Selling price follows FPL's half-the-rise rule.
   - Applies pending moves the live picks don't already include.
   - `ponytail:` FPL is re-fetched on every call. Cache `past[]` in IndexedDB only if FPL rate-limits.
 
 **`/api/suggest`**
 - **Request:** `{ state, feedback[], goal?, trigger: "initial" | "reconsideration" | "pending" }`
-  - The client posts back the state from `/api/manager/state`, so the team ID never reaches this route. This replaces ARCHITECTURE §4's old `{teamId, pending[], …}`. While the KG is behind the deadline (its next gameweek ≠ `state.gw`), the route answers 503 `kg_unavailable`.
+  - The client posts back the state from `/api/manager/state`, so the team ID never reaches this route. This replaces ARCHITECTURE §4's old `{teamId, pending[], …}`. While the KG is behind the deadline (its next gameweek ≠ `state.gw`), the route answers 503 `kg_unavailable`. After GW38 both routes answer 503 `season_over`.
 - **Response:** `{ gw, createdAt, facts[], cards: { transfers[], captains[], chips[] }, cases[], profile }`, every list in rule order (the first 3 transfers sell and buy different players). The browser then:
   1. asks the user's LLM to rank `candidates` with `facts`
   2. checks the answer
   3. stores the final `{ …cards, mode: "llm" | "rule-only", llmCheckFailed }` as the suggestion
-  - `Card = { candidateId, rank, kind, outId?, inId?, estPoints3, bankAfter, ftAfter, hit, confidence: {label, value}, why, evidence: {factId, src, text, meta}[] }`
+  - Cards are `TransferSuggestion | CaptainSuggestion | ChipSuggestion` (`lib/contracts.ts`). Each has `id` (the candidate id: `t:<out>><in>`, `roll`, `c:<id>`, `chip:<name>:play|hold`), `rank?`, `kind`, `confidence: {label, value}`, `evidence: {src, text, meta, factId?}[]`, `move?` (what "Mark as made" adds), `score?` and `why?` (the LLM's, absent in rule-only mode). Transfers add `gain`, `bankAfter`, `ftAfter` and `hit`; captains `captain`, `vice` and `points`; chips `play`, `hold` and `note`.
 - **What the LLM receives (built in the browser by `lib/llm/rank.ts`):** candidate IDs, graph and news facts, the closest past cases, the profile, squad, bank, free transfers and chips left. Never a team ID or a name. A unit test checks the payload builder.
 
 **`/api/tools`** (chat runs in the browser against the user's own Gemini key)
@@ -449,4 +449,22 @@ Smaller risks:
 - **Decision log:** stored suggestions and feedback; a transfer accepted and then "Mark as made" stays in the log; "Made in FPL" comes from the record once the gameweek finishes, and FPL's record beats the button in the table and the tiles.
 - **Points** come from `player_gw_stats`, read in the browser one gameweek at a time (no player or team id in any URL); `past[]` is never stored or exported.
 - **Profile panel:** hits, transfers and chips from the record, plus a working goal select. The learned profile is still phase 4.
-- Checked with team 1 at 1440 px and 375 px, and against SQL for one transfer. `lib/history.test.ts` covers the scoring rules. Known limit: the state call refuses the off-season (after GW38), so History goes dark from late May.
+- Checked with team 1 at 1440 px and 375 px, and against SQL for one transfer. `lib/history.test.ts` covers the scoring rules. Known limit: the state call refuses the off-season (after GW38, 503 `season_over`), so History goes dark from late May.
+
+**Tests and CI (18 Oct):**
+- **Upgrade:** next 16.4.2, react 19.3.1, TypeScript 6.0.3, vitest 5.0.5, pnpm 12.14.0 and patch releases elsewhere. TypeScript 7 waits for typescript-eslint, which needs TS's JavaScript API (planned again for TS 7.1). ESLint stays on 9, since the React and import plugins inside eslint-config-next stop there, and `@types/node` stays on 22, matching Node 22.
+- **Tests:** 99 → 329 in 23 files. Coverage of `lib/` and `app/api/` went from 93% lines and 82% branches to 97% and 93%. Each group of new tests was mutation-checked: all 52 one-line mutants (a flipped comparison, an off-by-one cap, a dropped rounding, a removed privacy strip) now fail a test.
+- **Bugs fixed, each by a test that failed first:**
+  - a doubtful player under 50% was valued at 0 points, because his "out" badge was read as a 0% chance
+  - in a Wildcard or Free Hit week, transfer cards showed one free transfer too few for next week
+  - a player missing from the KG with nothing paid on record was priced £0.0m, which `/api/suggest` rejects (now £4.0m, FPL's lowest price)
+  - two captain moves could be pending at once, and a refused add-move was dropped silently (the form now says why)
+  - re-deciding a card from an older version of the gameweek doubled its feedback, and `feedback[]` grew until `/api/suggest`'s 1,000 cap answered 400
+  - a negative bank read "£-0.4m" (now "−£0.4m"); the add-move form offered players with no price at £0.0m
+  - re-check windows compared timestamps as text ("Z" vs PostgREST's "+00:00")
+  - a 429 never showed "Gemini's free limit reached", and a key with no Flash model showed "busy"
+  - retries could take a GW38 late joiner's state call to 51 subrequests; a 404 from `element-summary/` or `picks/` said "Team not found"
+  - team ID "0123" counted as a different team from "123" and wiped its data, and a failed delete during a team switch left the old team's data behind
+  - History said "Couldn't reach the server" when Supabase answered with an error, and the freshness pill's age only moved on a refresh
+  - the off-season answered 500 `internal` with an error log; it is now 503 `season_over`
+- **CI:** `check` (lint, tsc, `next build`) and `test` (`pnpm test:coverage`) run on every push and PR; deploy needs both.
