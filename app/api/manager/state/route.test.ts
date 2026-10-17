@@ -88,6 +88,7 @@ beforeAll(async () => {
 afterEach(() => {
   answer = () => undefined;
   vi.restoreAllMocks();
+  vi.useRealTimers(); // a failed postSkippingWaits never reaches its own
 });
 afterAll(() => {
   vi.unstubAllGlobals();

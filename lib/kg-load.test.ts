@@ -79,15 +79,17 @@ describe("loadKg failures", () => {
   });
 
   it("fails on any table's error (a missing view) and caches nothing, so the next call loads again", async () => {
-    const missing = 'relation "public.player_recent_apps" does not exist';
-    answer = (t) => (t === "player_recent_apps" ? pgError(404, missing, "42P01") : undefined);
     const { loadKg, KgUnavailableError } = await import("./kg-load");
-    const err = await loadKg().catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(KgUnavailableError);
-    expect(err).toHaveProperty("message", missing);
+    for (const table of ["teams", "players", "fixtures", "gameweeks", "news_facts", "player_recent_apps"]) {
+      const missing = `relation "public.${table}" does not exist`;
+      answer = (t) => (t === table ? pgError(404, missing, "42P01") : undefined);
+      const err = await loadKg().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(KgUnavailableError);
+      expect(err).toHaveProperty("message", missing);
+    }
     answer = () => undefined;
     await loadKg();
-    expect(urls).toHaveLength(14); // 7 + 7: the failed load left no cache
+    expect(urls).toHaveLength(49); // 6 × 7 + 7: no failed load left a cache
   });
 });
 

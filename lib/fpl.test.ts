@@ -32,6 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("FPL answers", () => {
@@ -100,11 +101,14 @@ describe("FPL answers", () => {
     expect(err).not.toBeInstanceOf(FplBusyError);
   });
 
-  it("cancels the body of a non-ok answer, so it doesn't hold one of the Worker's connections", async () => {
-    const cancel = vi.fn();
-    answers(() => new Response(new ReadableStream({ cancel }), { status: 403 }));
-    expect(await settle(fetchHistory(TEAM_ID, { left: 21 }))).toHaveProperty("message", "FPL answered 403");
-    expect(cancel).toHaveBeenCalledTimes(1);
+  it("cancels the body of every non-ok answer, retried ones too, so none holds one of the Worker's connections", async () => {
+    for (const code of [403, 404, 429, 503]) {
+      const cancel = vi.fn();
+      const f = answers(() => new Response(new ReadableStream({ cancel }), { status: code }));
+      await settle(fetchHistory(TEAM_ID, { left: 21 }));
+      expect(f).toHaveBeenCalledTimes(code >= 429 ? 2 : 1);
+      expect(cancel).toHaveBeenCalledTimes(f.mock.calls.length);
+    }
   });
 
   it("never puts the team ID or the URL in an error message", async () => {
@@ -118,7 +122,8 @@ describe("FPL answers", () => {
 });
 
 describe("manager endpoints", () => {
-  it("call FPL's entry URLs with our User-Agent and a timeout signal", async () => {
+  it("call FPL's entry URLs with our User-Agent and a 10 s timeout signal", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
     const f = answers(json({ current: [], chips: [] }), json([]), json({ active_chip: null, entry_history: { event: 7, bank: 5 }, picks: [] }));
     await fetchHistory(TEAM_ID, { left: 0 });
     await fetchTransfers(TEAM_ID, { left: 0 });
@@ -131,6 +136,7 @@ describe("manager endpoints", () => {
     const init = f.mock.calls[2][1];
     expect(init?.headers).toEqual({ "User-Agent": "Mozilla/5.0 (fpl-advisor; KMUTT student project)" });
     expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(timeout.mock.calls).toEqual([[10_000], [10_000], [10_000]]);
   });
 
   it("keep only the fields the advisor reads: names, past seasons and the team ID are stripped", async () => {
@@ -183,5 +189,10 @@ describe("fetchPriceAt", () => {
     expect(await fetchPriceAt(1, 2, { left: 0 })).toBeNull();
     answers(status(404));
     expect(await settle(fetchPriceAt(1, 2, { left: 21 }))).toBeNull();
+  });
+
+  it("lets FplBusyError through: a busy FPL is not a missing price", async () => {
+    answers(status(503));
+    expect(await settle(fetchPriceAt(1, 2, { left: 0 }))).toBeInstanceOf(FplBusyError);
   });
 });

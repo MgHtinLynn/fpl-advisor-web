@@ -6,7 +6,11 @@ afterEach(() => {
 });
 
 describe("supabase", () => {
-  it("is a client with both env vars and null without the key", async () => {
+  it("is a client with both env vars and null without the URL or the key", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test");
+    vi.resetModules();
+    expect((await import("./supabase")).supabase).toBeNull();
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://db.example.supabase.co");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test");
     vi.resetModules();
