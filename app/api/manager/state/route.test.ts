@@ -5,8 +5,6 @@ import type { ManagerState } from "@/lib/contracts";
 import snapshot from "@/lib/fixtures/kg-snapshot.json";
 import { POST } from "./route";
 
-vi.mock("server-only", () => ({}));
-
 const TEAM_ID = "7654321";
 const PLAYED = Array.from({ length: 36 }, (_, i) => i + 2); // GW2–37
 const picks = snapshot.players.slice(0, 15).map((p, i) => ({

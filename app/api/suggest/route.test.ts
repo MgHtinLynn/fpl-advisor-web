@@ -6,7 +6,6 @@ import snapshot from "@/lib/fixtures/kg-snapshot.json";
 import { buildKg } from "@/lib/kg";
 import { POST } from "./route";
 
-vi.mock("server-only", () => ({}));
 const kg = buildKg({ ...snapshot, newsFacts: [] }); // 15 Oct 2026: GW7 next
 vi.mock("@/lib/kg-load", () => ({ KgUnavailableError: class extends Error {}, loadKg: async () => ({ kg, ranAt: "2026-10-15T14:00:00Z" }) }));
 
