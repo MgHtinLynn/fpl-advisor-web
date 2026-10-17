@@ -1,7 +1,7 @@
 // History (pure): the season from the manager's FPL record, the decision log from this device, and what each
 // move or suggestion scored afterwards (PLAN §5 History).
 import type { Decision, Feedback, PastGw, Suggestion } from "./contracts";
-import { cardsOf, CHIP_NAMES, type Card } from "./dashboard/suggestions";
+import { cardsOf, chipPick, CHIP_NAMES, type Card } from "./dashboard/suggestions";
 
 /** gw → player id → FPL points. A gameweek is present only once its stats are loaded. */
 export type Points = Map<number, Map<number, number>>;
@@ -151,8 +151,7 @@ export function decisionRows(all: Suggestion[], feedback: Feedback[], past: Past
           made: finished && yours != null ? yours === sid : undefined,
         });
       } else {
-        const play = id.endsWith(":play");
-        rows.push({ ...base, kind: "chip", title: (play ? card.play : card.hold).name, sub: "Chip", after1: NONE, after3: NONE });
+        rows.push({ ...base, kind: "chip", title: chipPick(card)[0].name, sub: "Chip", after1: NONE, after3: NONE });
       }
     }
   }

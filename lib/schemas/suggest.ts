@@ -39,6 +39,9 @@ const stateSchema = z.object({
     .refine((s) => new Set(s.map((p) => p.id)).size === 15, "duplicate player"),
 }) satisfies z.ZodType<AdvisorState>;
 
+/** Feedback entries per call; the dashboard sends the newest (lib/dashboard/suggestions feedbackToPost). */
+export const MAX_FEEDBACK = 1000;
+
 const feedbackSchema = z.object({
   suggestionId: z.string().max(100),
   candidateId: z.string().max(100),
@@ -49,7 +52,7 @@ const feedbackSchema = z.object({
 
 export const suggestRequestSchema = z.object({
   state: stateSchema,
-  feedback: z.array(feedbackSchema).max(1000),
+  feedback: z.array(feedbackSchema).max(MAX_FEEDBACK),
   goal: z.enum(["rank", "rival"]).optional(),
   trigger: z.enum(["initial", "reconsideration", "pending"]),
 });

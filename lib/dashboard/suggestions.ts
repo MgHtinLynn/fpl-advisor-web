@@ -14,6 +14,7 @@ import type {
 import type { Row } from "@/lib/database.types";
 import type { Ranking } from "@/lib/llm/rank";
 import { MAX_PENDING } from "@/lib/schemas/manager";
+import { MAX_FEEDBACK } from "@/lib/schemas/suggest";
 
 export const money = (n: number) => `${n < 0 ? "−" : ""}£${Math.abs(n).toFixed(1)}m`;
 
@@ -203,9 +204,6 @@ export const upsertFeedback = (all: Feedback[], f: Feedback, versions: Set<strin
   ),
   f,
 ];
-
-// suggestRequestSchema's cap (lib/schemas/suggest.ts): past it, every /api/suggest call is a 400.
-const MAX_FEEDBACK = 1000;
 
 /** The feedback /api/suggest takes: the newest answer per (gameweek, candidate), at most the newest 1,000. Answers
  *  stored per version before 18 Oct 2026 can repeat a candidate; one whose version is gone keys by its own id. */
