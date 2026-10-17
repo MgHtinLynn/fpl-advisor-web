@@ -6,6 +6,18 @@ export const LOCKED_HEADERS = {
   "Cache-Control": "no-store",
 };
 
+// The bring-your-own Gemini key sits in IndexedDB, so the browser may only connect to us, Gemini and Supabase
+// REST (PLAN §2). ponytail: no script-src yet (Next's inline bootstrap); add nonces if the CSP is tightened.
+export const CSP =
+  "connect-src 'self' https://generativelanguage.googleapis.com https://*.supabase.co; img-src 'self' data:; form-action 'self'";
+
+/** A copy of `res` with the CSP set (asset responses have immutable headers). */
+export function withCsp(res: Response): Response {
+  const out = new Response(res.body, res);
+  out.headers.set("Content-Security-Policy", CSP);
+  return out;
+}
+
 const sha256 = async (s: string) =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 
