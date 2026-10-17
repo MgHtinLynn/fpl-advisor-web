@@ -86,12 +86,15 @@ export function buildManagerState(
   const squadPicks = squadPicksOf(history, picks);
   if (!squadPicks) throw new Error("no picks for the latest gameweek");
 
-  const nowCost = (id: number) => kg.players.get(id)?.now_cost ?? 0;
   const lastBuy = new Map<number, FplTransfer>();
   for (const t of transfers) {
     const seen = lastBuy.get(t.element_in);
     if (!seen || Date.parse(t.time) > Date.parse(seen.time)) lastBuy.set(t.element_in, t);
   }
+  // A player the KG doesn't have (left the league mid-season) keeps what was paid, never 0: /api/suggest rejects
+  // a price of 0.
+  const nowCost = (id: number) =>
+    kg.players.get(id)?.now_cost ?? lastBuy.get(id)?.element_in_cost ?? joinPrices?.get(id) ?? 0;
   // Players never transferred in were bought with the first squad: at the season-start price (now −
   // cost_change_start) for a GW1 manager, at the joining gameweek's price for a later one.
   const purchaseOf = (id: number) =>
@@ -115,20 +118,26 @@ export function buildManagerState(
   const pendingChip = pending.find((m) => m.chip && left.includes(m.chip))?.chip;
   const freeWeek = pendingChip === "wildcard" || pendingChip === "freehit";
 
-  // Pending overlay: moves made in the FPL app since the last deadline. A move the live picks already show
-  // (its player in is in the squad) is skipped, and so is one that cannot apply (out missing, unknown or
-  // other-position player in).
+  // Pending overlay: moves made in the FPL app since the last deadline, at the prices they were made at. A move the
+  // live picks already show (its player in is in the squad) is skipped, and so is one that cannot apply (out
+  // missing, unknown or other-position player in). Passes repeat until none applies, so a chain (A → B, B → C)
+  // works in any order.
   let pendingApplied = 0;
-  for (const m of pending) {
-    if (m.outId == null || m.inId == null) continue;
+  const apply = (m: PendingMove) => {
+    if (m.outId == null || m.inId == null) return false;
     const i = squad.findIndex((s) => s.id === m.outId);
     const incoming = kg.players.get(m.inId);
-    if (i < 0 || !incoming || incoming.position !== squad[i].type || squad.some((s) => s.id === m.inId)) continue;
-    const cost = incoming.now_cost ?? 0;
-    bank -= cost - sellOf(squad[i]);
+    if (i < 0 || !incoming || incoming.position !== squad[i].type || squad.some((s) => s.id === m.inId)) return false;
+    const cost = m.inCost ?? incoming.now_cost ?? 0;
+    bank -= cost - (m.outSell ?? sellOf(squad[i]));
     if (!freeWeek) ft = Math.max(0, ft - 1);
     squad[i] = { ...squad[i], id: m.inId, purchase: cost, captain: false, vice: false, pending: true };
     pendingApplied++;
+    return true;
+  };
+  for (let left = pending, before = -1; before !== pendingApplied; ) {
+    before = pendingApplied;
+    left = left.filter((m) => !apply(m));
   }
 
   const toPlayer = (s: Slot): SquadPlayer => {

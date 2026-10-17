@@ -168,6 +168,30 @@ describe("pending overlay", () => {
     }
   });
 
+  it("applies a chain in any order and keeps the prices a move was made at", () => {
+    const CASH = 32;
+    const ab: PendingMove = { label: "Saliba → Calafiori", outId: SALIBA, inId: CALAFIORI };
+    const bc: PendingMove = { label: "Calafiori → Cash", outId: CALAFIORI, inId: CASH };
+    const pick = ({ squad, bank, freeTransfers, pendingApplied }: ReturnType<typeof build>) => ({
+      ids: squad.map((p) => p.id),
+      bank,
+      freeTransfers,
+      pendingApplied,
+    });
+    expect(pick(build([bc, ab]))).toEqual(pick(build([ab, bc])));
+    expect(pick(build([bc, ab])).pendingApplied).toBe(2);
+
+    const stamped = { ...ab, inCost: 55, outSell: 47 };
+    const risen = buildKg({
+      ...snapshot,
+      newsFacts: [],
+      players: snapshot.players.map((p) => (p.id === CALAFIORI ? { ...p, now_cost: 70 } : p)),
+    });
+    const later = buildManagerState(risen, { history, transfers, picks }, [stamped]);
+    expect(later.bank).toBe(build([stamped]).bank);
+    expect(later.bank).toBe(-0.3); // 0.5 − (5.5 − 4.7)
+  });
+
   it("changes nothing when every move is already live", () => {
     const none = build([{ label: "done", outId: 999, inId: HAALAND }]);
     expect(none.pendingApplied).toBe(0);

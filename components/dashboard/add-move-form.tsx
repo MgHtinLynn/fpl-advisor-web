@@ -50,7 +50,15 @@ export function AddMoveForm({ squad, onAdd }: { squad: SquadPlayer[]; onAdd: (mo
         e.preventDefault();
         const inn = options.find((c) => String(c.id) === inId);
         if (!out || !inn) return;
-        onAdd({ label: `${out.name} → ${inn.name}`, out: out.name, in: inn.name, outId: out.id, inId: inn.id });
+        onAdd({
+          label: `${out.name} → ${inn.name}`,
+          out: out.name,
+          in: inn.name,
+          outId: out.id,
+          inId: inn.id,
+          inCost: Math.round(inn.price * 10),
+          outSell: Math.round(out.sell * 10),
+        });
         setOutId("");
         setInId("");
       }}

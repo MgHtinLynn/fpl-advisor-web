@@ -32,6 +32,10 @@ export type PendingMove = {
   gw?: number;
   /** Set on a "Play <chip>" move. */
   chip?: ChipName;
+  /** Tenths of £m when the move was made: the buy's price and the sale's selling price, so a later price change
+   *  doesn't move the bank (missing on moves stored before 17 Oct 2026: today's prices are used). */
+  inCost?: number;
+  outSell?: number;
 };
 export type Decision = "accepted" | "rejected";
 export type Goal = "rank" | "rival";

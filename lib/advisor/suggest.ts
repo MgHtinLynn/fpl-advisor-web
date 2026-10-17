@@ -153,7 +153,16 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
         blanks: blanks(inSlots, 3),
         minutes: buy.minutes,
       }),
-      move: { label, out: out.name, in: buy.name, outId: out.id, inId: buy.id, gw },
+      move: {
+        label,
+        out: out.name,
+        in: buy.name,
+        outId: out.id,
+        inId: buy.id,
+        gw,
+        inCost: c.buy.now_cost ?? undefined,
+        outSell: Math.round(out.sell * 10),
+      },
       evidence: [
         ev(
           "Exp. points",

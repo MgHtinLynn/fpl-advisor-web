@@ -25,7 +25,7 @@ const playerSchema = z.object({
 
 const stateSchema = z.object({
   gw: z.number().int().min(1).max(38),
-  // Can dip below 0: pending buys are priced at today's now_cost, which may have risen since the move was made.
+  // Can dip below 0 for moves stored without their prices (before 17 Oct 2026): those are priced at today's now_cost.
   bank: z.number().min(-100).max(100),
   freeTransfers: z.number().int().min(0).max(5),
   chipsLeft: z

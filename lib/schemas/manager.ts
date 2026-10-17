@@ -11,6 +11,8 @@ export const pendingMoveSchema = z.object({
   inId: id.optional(),
   gw: z.number().int().min(1).max(38).optional(),
   chip: z.enum(["wildcard", "freehit", "bboost", "3xc"]).optional(),
+  inCost: z.number().int().min(0).max(300).optional(),
+  outSell: z.number().int().min(0).max(300).optional(),
 }) satisfies z.ZodType<PendingMove>;
 
 /** Transfer and chip moves per request; the dashboard refuses to add more (captain moves are never sent). */
