@@ -150,7 +150,7 @@ export type TransferCandidate = {
 };
 
 /** Legal single transfers (same position, affordable at the selling price, ≤ 3 per club), best first. */
-export function transfers(ctx: Ctx): TransferCandidate[] {
+export function transfers(ctx: Ctx, only?: { outId: number; inId: number }): TransferCandidate[] {
   const { kg, state } = ctx;
   const inSquad = new Set(state.squad.map((p) => p.id));
   const perClub = new Map<number, number>();
@@ -164,6 +164,7 @@ export function transfers(ctx: Ctx): TransferCandidate[] {
     FWD: [],
   };
   for (const row of kg.players.values()) {
+    if (only && row.id !== only.inId) continue;
     const pos = POS[row.position ?? 0];
     const { team_id: team, now_cost: cost } = row;
     if (!pos || team == null || cost == null || inSquad.has(row.id)) continue;
@@ -184,6 +185,7 @@ export function transfers(ctx: Ctx): TransferCandidate[] {
   }
   const kept: TransferCandidate[] = [];
   for (const out of state.squad) {
+    if (only && out.id !== only.outId) continue;
     const sell = Math.round(out.sell * 10);
     const estOut = est3(out);
     const w = out.slot > 11 ? weakest[out.pos] : undefined;
@@ -204,6 +206,32 @@ export function transfers(ctx: Ctx): TransferCandidate[] {
   }
   return kept.sort((a, b) => b.gain - a.gain).slice(0, MAX_TRANSFERS);
 }
+
+/** Why transfers() leaves out one out → in, in plain words, checking its rules in its order. */
+export function whyNot(ctx: Ctx, outId: number, inId: number): string {
+  const { squad, bank } = ctx.state;
+  const out = squad.find((p) => p.id === outId);
+  const buy = ctx.kg.players.get(inId);
+  if (!out) return "That player is not in your squad.";
+  if (!buy) return "That player is not in FPL's data.";
+  if (squad.some((p) => p.id === inId)) return `${buy.web_name} is already in your squad.`;
+  if (POS[buy.position ?? 0] !== out.pos) return `${buy.web_name} plays a different position from ${out.name}.`;
+  if (buy.status !== "a" && (buy.chance_next ?? 0) < 75) {
+    return `${buy.web_name} is doubtful or out, so the advisor doesn't suggest buying now.`;
+  }
+  const cost = buy.now_cost ?? 0;
+  if (cost > Math.round(bank * 10) + Math.round(out.sell * 10)) {
+    return `Not enough money: ${out.name} sells for £${out.sell.toFixed(1)}m and you have £${bank.toFixed(1)}m in the bank, but ${buy.web_name} costs £${(cost / 10).toFixed(1)}m.`;
+  }
+  if (squad.filter((p) => p.teamId === buy.team_id).length + (buy.team_id === out.teamId ? 0 : 1) > 3) {
+    return `${buy.web_name} would be a 4th player from one club.`;
+  }
+  return "The advisor has no price or club for that player.";
+}
+
+/** One named out → in, as transfers() scores it, or why it can't be made (chat's evaluate_transfer). */
+export const evaluateTransfer = (ctx: Ctx, outId: number, inId: number): TransferCandidate | { reason: string } =>
+  transfers(ctx, { outId, inId })[0] ?? { reason: whyNot(ctx, outId, inId) };
 
 /** Starters who can play, best first by this gameweek's estimate (a double counts both matches). */
 export const captains = (ctx: Ctx) =>

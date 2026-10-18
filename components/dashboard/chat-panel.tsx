@@ -3,21 +3,28 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { Message } from "@/lib/contracts";
+import type { Message, PlayerChoice } from "@/lib/contracts";
 
-// ponytail: placeholder until phase 4 (lib/llm/chat.ts); the "Which Bruno do you mean?" choices box returns with it.
+/** Chat with the user's own AI (lib/llm/chat.ts). Without a connection it is disabled, with a link to the Connect
+ *  panel's key field. */
 export function ChatPanel({
   messages,
   draft,
   inputRef,
+  connected,
+  busy,
   onDraft,
   onSend,
+  onChoose,
 }: {
   messages: Message[];
   draft: string;
   inputRef: Ref<HTMLInputElement>;
+  connected: boolean;
+  busy: boolean;
   onDraft: (text: string) => void;
   onSend: () => void;
+  onChoose: (choice: PlayerChoice, asked: Message) => void;
 }) {
   return (
     <aside aria-labelledby="chat-h" className="flex flex-col rounded-xl border bg-card">
@@ -34,16 +41,31 @@ export function ChatPanel({
         <div role="log" aria-label="Conversation" className="flex flex-col gap-3.5">
           {messages.map((m, i) =>
             m.who === "user" ? (
-              <p key={i} className="max-w-[88%] self-end rounded-xl rounded-br-[4px] bg-ink px-3.5 py-2.5 text-sm text-white">
+              <p key={m.id ?? i} className="max-w-[88%] self-end rounded-xl rounded-br-[4px] bg-ink px-3.5 py-2.5 text-sm text-white">
                 <span className="sr-only">You: </span>
                 {m.text}
               </p>
             ) : (
-              <div key={i} className="flex max-w-[92%] flex-col gap-1.5 self-start">
+              <div key={m.id ?? i} className="flex max-w-[92%] flex-col gap-1.5 self-start">
                 <p className="rounded-xl rounded-bl-[4px] bg-bubble-agent px-3.5 py-2.5 text-sm leading-normal">
                   <span className="sr-only">Advisor: </span>
                   {m.text}
                 </p>
+                {m.choices?.length ? (
+                  <div role="group" aria-label={m.text} className="flex flex-wrap gap-1.5">
+                    {m.choices.map((c) => (
+                      <Button
+                        key={c.id}
+                        variant="outline"
+                        disabled={busy || !connected}
+                        onClick={() => onChoose(c, m)}
+                        className="min-h-9 px-3 text-meta"
+                      >
+                        {c.name} · {c.club} {c.pos}
+                      </Button>
+                    ))}
+                  </div>
+                ) : null}
                 {m.sources?.length ? (
                   <p className="flex flex-wrap gap-1">
                     <span className="sr-only">Sources: </span>
@@ -58,6 +80,10 @@ export function ChatPanel({
             ),
           )}
         </div>
+        {/* Stays mounted so the change is announced. */}
+        <p role="status" className="text-meta text-ink-2 empty:-mt-3.5">
+          {busy ? "Checking live data…" : ""}
+        </p>
       </div>
 
       <form
@@ -75,16 +101,23 @@ export function ChatPanel({
             ref={inputRef}
             id="chat-input"
             value={draft}
+            disabled={!connected}
             onChange={(e) => onDraft(e.target.value)}
-            placeholder="e.g. Should I take a -4 for a second transfer?"
+            placeholder={connected ? "e.g. How do Haaland's next fixtures look?" : "Connect your Gemini key to chat"}
           />
-          <Button type="submit" className="px-4.5">
+          <Button type="submit" className="px-4.5" disabled={!connected || busy}>
             Send
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground">
-          Your questions are sent to the AI model to answer. Chat history is saved on this device only.
-        </p>
+        {connected ? (
+          <p className="text-xs text-muted-foreground">
+            Your questions go to your own AI to answer. Chat history is saved on this device only and is not exported.
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Chat uses your own AI. <a href="#ai-key">Connect your Gemini key</a> to ask questions.
+          </p>
+        )}
       </form>
     </aside>
   );

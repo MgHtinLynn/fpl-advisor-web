@@ -365,6 +365,7 @@ it("tells you where a card's answer stands, including why marking it as made was
   expect(cardStatus({ decision: "accepted", made: false, refused: CAPTAIN }, true)).toBe(CAPTAIN);
   expect(cardStatus({ decision: "rejected", made: false }, true)).toBe("Rejected · the advisor will learn from this.");
   expect(cardStatus({ made: false }, true)).toBe("");
+  expect(cardStatus({ rating: 4, made: false }, true)).toBe("Rating saved on this device.");
 });
 
 it("shows the suggested chip option first", () => {

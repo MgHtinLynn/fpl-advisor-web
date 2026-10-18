@@ -42,7 +42,9 @@ export async function loadKg(): Promise<{ kg: Kg; ranAt: string }> {
     db.from("teams").select("id,short_name"),
     db
       .from("players")
-      .select("id,web_name,team_id,position,now_cost,status,news,chance_next,ep_next,cost_change_start,minutes"),
+      .select(
+        "id,web_name,first_name,second_name,team_id,position,now_cost,status,news,chance_next,ep_next,cost_change_start,minutes,selected_pct",
+      ),
     db.from("fixtures").select("id,gw,home_id,away_id,home_difficulty,away_difficulty,kickoff"),
     db.from("gameweeks").select("id,deadline,is_next,finished"),
     db

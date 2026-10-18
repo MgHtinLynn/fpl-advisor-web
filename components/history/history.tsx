@@ -34,18 +34,33 @@ async function loadPoints(gws: number[]): Promise<Points> {
   return pointsFromRows(weeks);
 }
 
-type Local = { teamId?: string; all: Suggestion[]; feedback: Feedback[]; pending: PendingMove[]; goal: Goal | null };
-const EMPTY: Local = { all: [], feedback: [], pending: [], goal: null };
+type Local = {
+  teamId?: string;
+  all: Suggestion[];
+  feedback: Feedback[];
+  pending: PendingMove[];
+  goal: Goal | null;
+  chat: number;
+};
+const EMPTY: Local = { all: [], feedback: [], pending: [], goal: null, chat: 0 };
 
 async function readLocal(): Promise<Local> {
-  const [teamId, all, feedback, pending, goal] = await Promise.all([
+  const [teamId, all, feedback, pending, goal, chat] = await Promise.all([
     read<string>("teamId"),
     read<Suggestion[]>("suggestions"),
     read<Feedback[]>("feedback"),
     read<PendingMove[]>("pending"),
     read<Goal>("goal"),
+    read<unknown[]>("chat"),
   ]);
-  return { teamId: teamId || undefined, all: all ?? [], feedback: feedback ?? [], pending: pending ?? [], goal: goal ?? null };
+  return {
+    teamId: teamId || undefined,
+    all: all ?? [],
+    feedback: feedback ?? [],
+    pending: pending ?? [],
+    goal: goal ?? null,
+    chat: chat?.length ?? 0,
+  };
 }
 
 const PULSE = "rounded-xl border bg-card motion-safe:animate-pulse";
@@ -168,13 +183,14 @@ export function History() {
           />
         </section>
         <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-5">
-          <ProfilePanel past={past} noRecord={noRecord} goal={l.goal} onGoal={changeGoal} />
+          <ProfilePanel past={past} feedback={l.feedback} noRecord={noRecord} goal={l.goal} onGoal={changeGoal} />
           <DataPanel
             counts={{
               versions: l.all.length,
-              decisions: l.feedback.length,
+              decisions: l.feedback.filter((f) => f.decision).length,
               ratings: l.feedback.filter((f) => f.rating != null).length,
               pending: l.pending.length,
+              chat: l.chat,
             }}
             hasTeam={!!l.teamId}
             onDeleted={onDeleted}

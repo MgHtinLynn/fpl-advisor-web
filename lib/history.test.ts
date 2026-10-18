@@ -6,7 +6,6 @@ import {
   outcomeNote,
   outcomeText,
   pointsFromRows,
-  profileFacts,
   seasonRows,
   signed,
   summarize,
@@ -90,7 +89,6 @@ const chip = (id: string): ChipSuggestion => ({
   play: { name: "Play Bench Boost now", meta: "" },
   note: "",
 });
-const moves = (n: number) => Array.from({ length: n }, (_, i) => ({ outId: i + 1, inId: i + 100, inCost: 50, out: "A", in: "B" }));
 const entry = (decision: Entry["decision"], kind: Entry["kind"], made: boolean | undefined, after1: Outcome): Entry => ({
   id: "x",
   gw: 6,
@@ -222,6 +220,9 @@ describe("decisionRows", () => {
     const rows = decisionRows([v1, v2], [], null, pts({}));
     expect(rows.map((r) => r.id)).toEqual(["t:4>5", "roll", "c:9"]);
     expect(rows[0].confidence).toBe("Medium 0.50");
+    // A rating alone is no decision: it neither brings v1's card back nor marks a card as answered.
+    const rated = decisionRows([v1, v2], [{ suggestionId: "v1", candidateId: "t:3>4", rating: 4, at: "" }, { suggestionId: "v2", candidateId: "c:9", rating: 2, at: "" }], null, pts({}));
+    expect(rated.map((r) => [r.id, r.decision])).toEqual([["t:4>5", "ignored"], ["roll", "ignored"], ["c:9", "ignored"]]);
   });
 
   it("reads decisions only from the gameweek's own versions, newest gameweek first, the last decision winning", () => {
@@ -335,26 +336,5 @@ describe("the decision log's cells", () => {
     expect(kinds("ignored")).toEqual(["chip"]);
     expect(kinds("rechecked")).toEqual(["captain"]);
     expect(kinds("captain")).toEqual(["captain"]);
-  });
-});
-
-describe("profileFacts", () => {
-  it("counts hits, transfers and chips from the FPL record", () => {
-    const past = [
-      gwRecord(5, { hit: 4, transfers: moves(2) }),
-      gwRecord(6, { chip: "wildcard", transfers: moves(10) }),
-      gwRecord(7, { hit: 8, chip: "3xc", transfers: moves(3) }),
-    ];
-    expect(profileFacts(past).map((f) => [f.value, f.note])).toEqual([
-      ["2 in 3 GWs", "12 points spent on extra transfers."],
-      ["15 in 3 GWs", "Made in the FPL app, Wildcard and Free Hit weeks included."],
-      ["Wildcard GW6, Triple Captain GW7", "From your FPL history."],
-    ]);
-  });
-
-  it("reads an empty or one-week record", () => {
-    expect(profileFacts([]).map((f) => f.value)).toEqual(["0 in 0 GWs", "0 in 0 GWs", "None"]);
-    expect(profileFacts([]).at(0)!.note).toBe("You haven't paid for an extra transfer yet.");
-    expect(profileFacts([gwRecord(1)]).at(1)!.value).toBe("0 in 1 GW");
   });
 });

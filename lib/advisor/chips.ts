@@ -8,6 +8,13 @@ export const CHIP_RULES: Record<ChipName, [from: number, to: number][]> = {
   "3xc": [[1, 19], [20, 38]],
 };
 
+export const CHIP_NAMES: Record<ChipName, string> = {
+  wildcard: "Wildcard",
+  freehit: "Free Hit",
+  bboost: "Bench Boost",
+  "3xc": "Triple Captain",
+};
+
 export const isChip = (name: string | null | undefined): name is ChipName => !!name && Object.hasOwn(CHIP_RULES, name);
 
 /** Chips still playable at `gw`: its window is open and the chip was not played earlier in that window. FPL's rules

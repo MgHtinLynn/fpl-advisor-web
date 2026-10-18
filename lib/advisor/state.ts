@@ -35,8 +35,12 @@ export function statusOf(status: string | null, chance: number | null): { status
 export const sellingPrice = (purchase: number, now: number) =>
   now > purchase ? purchase + Math.floor((now - purchase) / 2) : now;
 
-/** Free transfers for `gw`, replayed from the manager's history (needs at least one gameweek played before it). */
-export function freeTransfers(history: FplHistory, gw: number): number {
+/** Free transfers for `gw`, replayed from the manager's history (needs at least one gameweek played before it). Takes
+ *  only what it reads, so episodes can replay past gameweeks from past[]. */
+export function freeTransfers(
+  history: { current: Pick<FplHistory["current"][number], "event" | "event_transfers">[]; chips: FplHistory["chips"] },
+  gw: number,
+): number {
   // ponytail: approximation of FPL's rule (unlimited before the first deadline, 1 after it, +1 a week, max 5,
   // kept in Wildcard/Free Hit weeks). One-off top-ups (like 2025/26's AFCON 5 FT) are ignored; add them as
   // exceptions here if FPL announces one.

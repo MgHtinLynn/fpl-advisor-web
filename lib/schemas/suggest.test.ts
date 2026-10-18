@@ -69,11 +69,24 @@ const PLAYER_LIMITS: [string, unknown[], unknown[]][] = [
 ];
 
 describe("suggestRequestSchema", () => {
+  it("takes a heavy Wildcard week, and drops only the memory when a past week is out of bounds", () => {
+    const week = { gw: 6, points: 50, overallRank: 1000, bank: 0.5, hit: 0, chip: "wildcard" };
+    const many = Array.from({ length: 41 }, (_, i) => ({ outId: i + 1, inId: i + 100 }));
+    expect(parse({ past: [{ ...week, transfers: many }] }).data?.state.past?.[0].transfers).toHaveLength(41);
+    const odd = parse({ past: [{ ...week, points: 9999, transfers: [] }] });
+    expect(odd.success).toBe(true); // the cards still come back
+    expect(odd.data?.state.past).toBeUndefined();
+  });
+
   it("accepts the state route's output and keeps only what the advisor reads", () => {
-    const r = parse({}, { teamId: "7654321" });
+    const week = { gw: 6, points: 50, overallRank: 1000, bank: 0.5, hit: 0, captainId: 1, captain: "X", chip: null };
+    const r = parse({ past: [{ ...week, transfers: [{ outId: 1, inId: 2, inCost: 5, out: "A", in: "B" }] }] }, { teamId: "7654321" });
     expect(r.success).toBe(true);
+    expect(r.data!.state.past![0].transfers).toEqual([{ outId: 1, inId: 2 }]); // names and prices stripped
     expect(Object.keys(r.data!).sort()).toEqual(["feedback", "state", "trigger"]);
-    expect(Object.keys(r.data!.state).sort()).toEqual(["bank", "chipsLeft", "freeTransfers", "gw", "squad"]);
+    // past[] stays for the memory (cases and profile); the route splits it off before the advisor sees the state.
+    expect(Object.keys(r.data!.state).sort()).toEqual(["bank", "chipsLeft", "freeTransfers", "gw", "past", "squad"]);
+    expect(Object.keys(r.data!.state.past![0]).sort()).toEqual(["bank", "chip", "gw", "hit", "overallRank", "points", "transfers"]);
     expect(Object.keys(r.data!.state.squad[0]).sort()).toEqual([
       "chance", "club", "epNext", "id", "minutes", "name", "pos", "price", "purchase", "sell", "slot", "status", "teamId",
     ]);

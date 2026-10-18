@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { store } from "@/lib/store";
 
-export type Counts = { versions: number; decisions: number; ratings: number; pending: number };
+export type Counts = { versions: number; decisions: number; ratings: number; pending: number; chat: number };
 
 export function DataPanel({ counts, hasTeam, onDeleted }: { counts: Counts; hasTeam: boolean; onDeleted: () => void }) {
   const [confirming, setConfirming] = useState(false);
@@ -17,6 +17,7 @@ export function DataPanel({ counts, hasTeam, onDeleted }: { counts: Counts; hasT
     ["Accept / Reject decisions", counts.decisions],
     ["Why? ratings", counts.ratings],
     ["Pending moves", counts.pending],
+    ["Chat messages (not exported)", counts.chat],
   ] as const;
 
   async function exportJson() {
@@ -109,7 +110,8 @@ export function DataPanel({ counts, hasTeam, onDeleted }: { counts: Counts; hasT
           <p className="text-sm leading-normal text-danger-ink">
             <strong id="delete-title">Delete everything on this device?</strong>{" "}
             <span id="delete-desc">
-              Your team ID, suggestions, decisions, ratings, pending moves, goal and saved Gemini key will be removed.
+              Your team ID, suggestions, decisions, ratings, pending moves, chat, goal and saved Gemini key will be
+              removed.
               This cannot be undone. Your FPL team is not affected.
             </span>
           </p>

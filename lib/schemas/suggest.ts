@@ -23,7 +23,7 @@ const playerSchema = z.object({
   statusLabel: z.string().max(100).optional(),
 });
 
-const stateSchema = z.object({
+export const stateSchema = z.object({
   gw: z.number().int().min(1).max(38),
   // Can dip below 0 for moves stored without their prices (before 17 Oct 2026): those are priced at today's now_cost.
   bank: z.number().min(-100).max(100),
@@ -45,13 +45,30 @@ export const MAX_FEEDBACK = 1000;
 const feedbackSchema = z.object({
   suggestionId: z.string().max(100),
   candidateId: z.string().max(100),
-  decision: z.enum(["accepted", "rejected"]),
+  decision: z.enum(["accepted", "rejected"]).optional(),
   rating: z.number().int().min(1).max(5).optional(),
   at: z.string().max(40),
 });
 
+const id = z.number().int().positive();
+const chip = z.enum(["wildcard", "freehit", "bboost", "3xc"]);
+/** The past[] fields the memory reads (lib/advisor/profile PastIn). overallRank only gives the rank trend: never
+ *  returned, logged or sent to an AI. */
+const pastSchema = z.object({
+  gw: z.number().int().min(1).max(38),
+  points: z.number().int().min(-200).max(400),
+  overallRank: z.number().int().positive().nullable(),
+  bank: z.number().min(0).max(100),
+  // Wildcard and Free Hit weeks have no limit and FPL logs every confirm: 200 is about 13 full rebuilds.
+  transfers: z.array(z.object({ outId: id, inId: id })).max(200),
+  hit: z.number().int().min(0).max(400),
+  chip: chip.nullable(),
+});
+
 export const suggestRequestSchema = z.object({
-  state: stateSchema,
+  // A state without past[] (the replay's --no-cases-profile run, older clients) gets no memory.
+  // A past[] outside these bounds costs the memory (cases and profile), never the cards.
+  state: stateSchema.extend({ past: z.array(pastSchema).max(38).optional().catch(undefined) }),
   feedback: z.array(feedbackSchema).max(MAX_FEEDBACK),
   goal: z.enum(["rank", "rival"]).optional(),
   trigger: z.enum(["initial", "reconsideration", "pending"]),

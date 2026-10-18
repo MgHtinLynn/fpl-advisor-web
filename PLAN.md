@@ -80,7 +80,7 @@ Our server never sees a prompt, an answer or a user's AI key. Each user's data g
 - **Model:** the user picks from Gemini's current Flash models; the default is a Flash model that supports JSON schema and function calling. I check the model list on day one of phase 4, because model names change.
 - **Ranking:** `response_format: {type: "json_schema", json_schema: {name, strict: true, schema}}`. The browser checks the answer with zod and the ID/fact checks; any failure → rule-only ranking with `llmCheckFailed`.
   - Not yet tested: whether Gemini's compatible endpoint honours this exact format and tool calls. Google documents both. I test it on day one of phase 4, and the rule-only fallback covers any gap.
-- **Chat:** OpenAI-format `tools`. The browser runs each tool call against `/api/tools`, sends back `role: "tool"` messages, and stops after about 5 turns. The answer streams straight from Gemini to the browser.
+- **Chat:** OpenAI-format `tools`. The browser runs each tool call against `/api/tools`, sends back `role: "tool"` messages, and stops after 5 turns. Not streamed (your choice, 18 Oct): the answer appears whole after "Checking live data…". Gemini 3 tool calls carry a thought signature in `extra_content`, so the assistant message goes back exactly as received (checked live 18 Oct: stripped → 400). An overloaded model restarts the question once on `gemini-3.1-flash-lite`.
 - **What users should know (shown in the Connect panel):**
   - Google's free tier may use prompts to improve its products; the paid tier doesn't. The data is mostly public FPL data, since squads are public, but the panel says so plainly.
   - Free limits are set per Google project and shown in the AI Studio console. A 429 error shows "Gemini's free limit reached, try later", and the cards fall back to rule-only.
@@ -165,7 +165,7 @@ fpl-advisor-web/
     llm/                     browser only ("use client"): the user's own Gemini key
       client.ts              OpenAI-compatible fetch + SSE parsing; base URL = Gemini (OpenRouter later)
       rank.ts                prompt from candidates + facts, JSON-schema answer, zod + ID/fact check, rule-only fallback
-      chat.ts                tool loop against /api/tools (max ~5 turns), streamed text
+      chat.ts                tool loop against /api/tools (max 5 turns), whole answer, cited fact ids → sources
     schemas.ts               zod: API bodies, FPL payloads, LLM output
     fixtures/                sample manager + snapshot JSON (tests)
   public/replay/             recorded demo states (phase 5)
@@ -293,9 +293,12 @@ All routes are `POST` with a zod-checked body and never call an LLM. The team ID
 - **What the LLM receives (built in the browser by `lib/llm/rank.ts`):** candidate IDs, graph and news facts, the closest past cases, the profile, squad, bank, free transfers and chips left. Never a team ID or a name. A unit test checks the payload builder.
 
 **`/api/tools`** (chat runs in the browser against the user's own Gemini key)
-- **Request:** `{ name, args, state? }`. Exactly one tool per call: `get_player` (one match → ID; several → `choices: [{id, name, team, pos}]`; none → say so), `next_fixtures`, `availability`, `evaluate_transfer` or `evaluate_chip`.
-- **Response:** plain JSON facts with fact IDs. The browser sends them back to the LLM as `role: "tool"` messages and shows `choices` as "Which Bruno do you mean?" buttons.
-- **No streaming on our server:** the answer streams straight from Gemini to the browser, so the Workers SSE risk no longer applies.
+- **Request:** `{ name, args, state? }`. Exactly one tool per call, three tools (18 Oct; fixtures and availability are folded into `get_player`):
+  - `get_player { name }`: accent- and case-insensitive whole-word prefix match on web, first and second name ("son" is not Johnson; an exact name wins). One match → status, chance, news and return date, ep_next, ownership, recent games, next 5 fixtures; several → `choices: [{id, name, club, pos}]` (≤6, most owned first); none → say so.
+  - `evaluate_transfer { outId, inId }` (needs `state`): scored by `transfers(ctx, only)` like a card, or `whyNot` in plain words.
+  - `evaluate_chip { chip }` (needs `state`): now versus the best later gameweek in the half.
+- **Response:** plain JSON whose `facts` carry ids (`pl:`, `nf:`, `ra:`, `ow:`, `fx:`, `gw:`, `tr:`, `ch:`). The browser sends them back as `role: "tool"` messages; the answer cites ids in brackets and only ids a tool returned become source chips. `choices` stop the loop and show as "Which Bruno do you mean?" buttons.
+- The browser posts the state without `past[]`; the `adviceGw` staleness guard is the same as `/api/suggest`. Nothing streams on our server.
 
 ---
 
@@ -468,3 +471,12 @@ Smaller risks:
   - History said "Couldn't reach the server" when Supabase answered with an error, and the freshness pill's age only moved on a refresh
   - the off-season answered 500 `internal` with an error log; it is now 503 `season_over`
 - **CI:** `check` (lint, tsc, `next build`) and `test` (`pnpm test:coverage`) run on every push and PR; deploy needs both.
+
+**Phase 4 status (18 Oct):** cognition is in, rule order unchanged (your choice: memory shapes only what your AI sees).
+- **Episodic memory** (`lib/advisor/episodes.ts`): one case per finished gameweek from `past[]` (free transfers replayed with `freeTransfers`, bank, chips left, rank trend as a direction only; what you did; points net of the hit against your average). The 3 nearest by weighted distance go to the AI as `ep:` facts, and the top card shows "Most like this week: …". `overallRank` reaches `/api/suggest` for the trend only and never leaves it.
+- **Learned profile** (`lib/advisor/profile.ts`): hits, transfers and rolled weeks, chips, risk style (Cautious / Balanced / Aggressive, `ponytail:` thresholds), advice taken, average Why? rating. `/api/suggest` returns it as `pf:` facts; History builds the same profile locally ("What the advisor learned"), so nothing extra is stored.
+- **Goal data:** `selected_pct`, `first_name`, `second_name` are in the KG; buy and captain cards carry "Owned by X%" (`ow:`), which the goal rule cites.
+- **Rating:** a Why? rating saves on its own (rating-only feedback) and survives a reload; "Rating saved on this device."
+- **Chat:** as in §2 and §6. Disabled until a key is connected; chat is kept on the device (last 50) and left out of Export JSON (your choice).
+- **Checked:** unit tests for each rule; live with your key: ranking with memory passes every check, and chat answered "How do Haaland's next fixtures look?" citing the player and 5 fixtures; "Should I sell Haaland for Watkins?" passed once on the lite model. The free tier hit 429 on `gemini-3.5-flash` after about 6 calls in 30 s, so a demo should space questions or use a paid key.
+- **Replay switch:** `suggest(kg, state, createdAt)` without the memory argument is the `--no-cases-profile` ablation.

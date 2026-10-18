@@ -1,6 +1,5 @@
 // Dashboard helpers (pure): the stored Suggestion, reconsideration re-check notes, pending moves, feedback, formatting.
 import type {
-  ChipName,
   ChipSuggestion,
   Decision,
   Feedback,
@@ -18,12 +17,7 @@ import { MAX_FEEDBACK } from "@/lib/schemas/suggest";
 
 export const money = (n: number) => `${n < 0 ? "−" : ""}£${Math.abs(n).toFixed(1)}m`;
 
-export const CHIP_NAMES: Record<ChipName, string> = {
-  wildcard: "Wildcard",
-  freehit: "Free Hit",
-  bboost: "Bench Boost",
-  "3xc": "Triple Captain",
-};
+export { CHIP_NAMES } from "@/lib/advisor/chips";
 
 /** "Fri 15:00", Thailand time. */
 const short = new Intl.DateTimeFormat("en-US", {
@@ -265,9 +259,12 @@ export function statusLine(busy: boolean, s: Suggestion | undefined, connected: 
 }
 
 /** A card's line about your answer to it; `refused` says why "Mark as made" didn't add its move. */
-export function cardStatus(v: { decision?: Decision; made: boolean; refused?: string }, hasMove: boolean) {
+export function cardStatus(
+  v: { decision?: Decision; rating?: number; made: boolean; refused?: string },
+  hasMove: boolean,
+) {
   if (v.decision === "rejected") return "Rejected · the advisor will learn from this.";
-  if (v.decision !== "accepted") return "";
+  if (v.decision !== "accepted") return v.rating ? "Rating saved on this device." : "";
   if (v.made) return "Accepted · marked as made. It counts as pending until the deadline.";
   if (v.refused) return v.refused;
   return hasMove

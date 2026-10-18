@@ -10,6 +10,8 @@ const HAMSTRING = "Hamstring injury - Expected back 10 Sep";
 const player = (id: number, team_id: number, extra: Partial<KgPlayer>): KgPlayer => ({
   id,
   web_name: `P${id}`,
+  first_name: null,
+  second_name: null,
   team_id,
   position: 4,
   now_cost: 60,
@@ -19,6 +21,7 @@ const player = (id: number, team_id: number, extra: Partial<KgPlayer>): KgPlayer
   ep_next: 3,
   cost_change_start: null,
   minutes: 400,
+  selected_pct: null,
   ...extra,
 });
 const rows = (kind = "hamstring", expected_return = "2026-09-10"): KgRows => ({

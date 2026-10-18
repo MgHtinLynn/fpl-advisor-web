@@ -42,7 +42,18 @@ export type Goal = "rank" | "rival";
 /** One line of a "Why?" list. factId points into SuggestResponse.facts. */
 export type Evidence = { src: string; text: string; meta: string; factId?: string };
 export type Option = { name: string; meta: string; trend?: string };
-export type Message = { who: "user" | "agent"; text: string; sources?: string[] };
+/** One of several players a chat name matched ("Which Bruno do you mean?"). */
+export type PlayerChoice = { id: number; name: string; club: string; pos: string };
+/** A chat line. An agent line with `choices` asks which player `question` meant. */
+export type Message = {
+  /** A stable key for the chat list (lines saved before 18 Oct have none). Never sent to the AI. */
+  id?: string;
+  who: "user" | "agent";
+  text: string;
+  sources?: string[];
+  choices?: PlayerChoice[];
+  question?: string;
+};
 
 export type SuggestionBase = {
   /** Stable candidate id, e.g. "t:401>355", "roll", "c:401", "chip:bboost:play", "chip:bboost:hold". */
@@ -146,7 +157,8 @@ export type ManagerState = {
 export type Feedback = {
   suggestionId: string;
   candidateId: string;
-  decision: Decision;
+  /** Absent when the card was only rated (a Why? rating can come before Accept / Reject). */
+  decision?: Decision;
   rating?: number;
   at: string;
 };
@@ -170,8 +182,9 @@ export type SuggestResponse = {
   cards: { transfers: TransferSuggestion[]; captains: CaptainSuggestion[]; chips: ChipSuggestion[] };
   /** Similar past gameweeks (episodic memory) — filled in phase 4; [] until then. */
   cases: { gw: number; summary: string; factIds: string[] }[];
-  /** Compiled manager profile — phase 4; null until then. */
-  profile: { label: string; value: string; note: string }[] | null;
+  /** Compiled manager profile (lib/advisor/profile.ts); null when the request carried no memory. Each item is also a
+   *  "pf:<key>" fact. */
+  profile: { key: string; label: string; value: string; note: string }[] | null;
 };
 
 // ---------- what the dashboard stores and shows (IndexedDB "suggestions" is Suggestion[]) ----------

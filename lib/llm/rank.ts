@@ -50,24 +50,30 @@ const base = (c: SuggestionBase) => ({
   factIds: c.evidence.flatMap((e) => (e.factId ? [e.factId] : [])),
 });
 
-/** Public FPL data only: never a team id, manager name or team name (ManagerState carries none; squad
- *  players' club `teamId` is left out too so the payload test can grep for it). */
+/** The squad, bank, free transfers and chips, the part of the payload chat shares. Public FPL data only: never a
+ *  team id, manager name, team name or past[] (ManagerState's squad players carry their club `teamId`; it is left
+ *  out so the payload test can grep for it). `ids` adds the players' FPL ids, which chat's tools take. */
+export const squadSummary = (state: ManagerState, ids = false) => ({
+  gameweek: state.gw,
+  bank: state.bank,
+  freeTransfers: state.freeTransfers,
+  chipsLeft: state.chipsLeft,
+  squad: state.squad.map((p) => ({
+    ...(ids ? { id: p.id } : {}),
+    name: p.name,
+    pos: p.pos,
+    club: p.club,
+    sell: p.sell,
+    epNext: p.epNext,
+    status: p.status,
+    chance: p.chance,
+  })),
+});
+
 function payload(resp: SuggestResponse, state: ManagerState, goal?: Goal) {
   return {
     goal: goal ?? null,
-    gameweek: state.gw,
-    bank: state.bank,
-    freeTransfers: state.freeTransfers,
-    chipsLeft: state.chipsLeft,
-    squad: state.squad.map((p) => ({
-      name: p.name,
-      pos: p.pos,
-      club: p.club,
-      sell: p.sell,
-      epNext: p.epNext,
-      status: p.status,
-      chance: p.chance,
-    })),
+    ...squadSummary(state),
     candidates: {
       transfers: sent(resp).map((t) => ({
         ...base(t),
@@ -97,7 +103,9 @@ Pick from the candidates in the user's JSON:
 - captain: 1 id from candidates.captains.
 ${chip ? '- chip: 1 id from candidates.chips. "chip:3xc:play" triples the captain, so pick it only with the first captain candidate.\n' : ""}Each list is in rule order, best first. "gain" and "points" are estimated FPL points; "confidence" is 0 to 1 and computed by code.
 For each pick give "why": at most 2 short sentences in plain English, and "factIds": ids copied from "facts" that support it. Cite no other ids.
-Respect the manager's goal: "rank" means protect their overall rank (prefer safe, widely owned picks); "rival" means chase a league rival (accept more risk for upside); null means balance both.`;
+Respect the manager's goal: "rank" means protect their overall rank (prefer safe, widely owned picks); "rival" means chase a league rival (accept more risk for upside); null means balance both. Ownership is in the "ow:" facts; cite them when the goal decides a pick.
+"profile" is what the manager's record and answers show (also "pf:" facts). Let it shape your reasons (for example, say why a hit is worth it to someone who rarely takes one); it never changes which moves are allowed.
+"pastCases" are up to 3 of the manager's past gameweeks most like this one, with what they did and how it went (also "ep:" facts). Cite one when it supports a pick.`;
 
 /** The checked card with the AI's why, and its cited facts first (added from facts when the card lacks them). */
 function resolve<T extends SuggestionBase>(cards: T[], c: Choice, facts: Map<string, Fact>): T | undefined {

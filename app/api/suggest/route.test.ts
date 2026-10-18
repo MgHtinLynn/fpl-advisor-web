@@ -49,7 +49,12 @@ describe("POST /api/suggest", () => {
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     const body: SuggestResponse = await res.json();
     expect(Object.keys(body).sort()).toEqual(["cards", "cases", "createdAt", "facts", "gw", "profile"]);
-    expect(body).toMatchObject({ gw: 7, createdAt: RAN_AT, cases: [], profile: null }); // createdAt: the collector run
+    expect(body).toMatchObject({ gw: 7, createdAt: RAN_AT }); // createdAt: the collector run
+    // The posted state carries past[], so the browser's memory comes back as the profile (and its pf: facts).
+    expect(body.profile?.map((p) => p.key)).toEqual(["hits", "transfers", "chips", "style", "advice", "ratings"]);
+    expect(body.facts.map((f) => f.id)).toContain("pf:hits");
+    expect(body.cases).toHaveLength(3);
+    for (const c of body.cases) expect(body.facts.map((f) => f.id)).toContain(`ep:${c.gw}`);
     expect(Object.keys(body.cards).sort()).toEqual(["captains", "chips", "transfers"]);
     const cards = [...body.cards.transfers, ...body.cards.captains, ...body.cards.chips];
     expect(body.cards.captains.length).toBeGreaterThan(0);
@@ -125,6 +130,10 @@ describe("POST /api/suggest", () => {
     const seen = vi.mocked(suggest).mock.calls[0][1];
     expect(seen).not.toHaveProperty("teamId");
     expect(seen).not.toHaveProperty("past");
+    // past[] goes to the memory instead, without names or the team ID.
+    const memory = vi.mocked(suggest).mock.calls[0][3];
+    expect(memory?.past.length).toBeGreaterThan(0);
+    expect(JSON.stringify(memory)).not.toMatch(/7654321|"(out|in|captain)":/);
     expect(await res.text()).not.toContain("7654321");
   });
 });

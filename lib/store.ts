@@ -51,10 +51,12 @@ export const store = {
       throw e;
     }
   },
-  /** Everything on this device, for "Export as JSON", except the user's AI key (PLAN §2 key safety) and the team id
-   *  (classmates send their exports in, PLAN §7.5, and a team id leads to the manager's name on FPL). */
+  /** Everything on this device, for "Export as JSON", except the user's AI key (PLAN §2 key safety), the team id
+   *  (classmates send their exports in, PLAN §7.5, and a team id leads to the manager's name on FPL) and the chat (free
+   *  text a person typed; the evaluation doesn't need it). */
   async exportJson() {
-    const all = Object.fromEntries((await entries()).filter(([k]) => k !== "aiConnection" && k !== "teamId"));
+    const kept = (k: IDBValidKey) => k !== "aiConnection" && k !== "teamId" && k !== "chat";
+    const all = Object.fromEntries((await entries()).filter(([k]) => kept(k)));
     return JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), data: all }, null, 2);
   },
   /** "Delete all". */

@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { SuggestResponse } from "../contracts";
 import type { Row } from "../database.types";
 import { buildKg } from "../kg";
-import { captains, context, est, halfEnd, POS, shrunkEp, transfers, type AdvisorPlayer, type AdvisorState } from "./candidates";
+import { captains, context, est, evaluateTransfer, halfEnd, POS, shrunkEp, transfers, type AdvisorPlayer, type AdvisorState } from "./candidates";
 import { confidence, confidenceLabel, scoreMargin } from "./confidence";
 import { suggest } from "./suggest";
+import { runTool } from "./tools";
 
 // A hand-built league: 6 clubs, every club plays once a gameweek at difficulty 3 (AAA v BBB, CCC v DDD, EEE v FFF).
 const SHORT = ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"];
@@ -555,9 +556,88 @@ describe("response", () => {
     }
   });
 
-  it("carries no manager data and leaves phase 4 fields empty", () => {
+  it("carries no manager data and, without memory, no cases or profile", () => {
     const r = variants[0];
     expect(r).toMatchObject({ gw: 7, createdAt: "2026-10-16T00:00:00.000Z", cases: [], profile: null });
     expect(JSON.stringify(r)).not.toMatch(/"(teamId|purchase|slot)":/);
+  });
+
+  it("adds the profile as pf: facts from memory, and an ownership line where FPL gives one", () => {
+    const players = [...squadRows, ...FREE.map((r) => (r.id === 102 ? { ...r, selected_pct: 12.5 } : r))];
+    const past = [
+      { gw: 5, points: 61, overallRank: 123_456, bank: 0, transfers: [], hit: 0, chip: null },
+      { gw: 6, points: 40, overallRank: 150_000, bank: 0.5, transfers: [{ outId: 1, inId: 2 }], hit: 4, chip: null },
+    ];
+    const r = suggest(
+      buildKg({ teams, players, fixtures: ROUND, gameweeks, newsFacts: [NEWS] }),
+      { gw: 7, bank: 0, freeTransfers: 1, chipsLeft: ["wildcard", "freehit", "bboost", "3xc"], squad: SQUAD },
+      "2026-10-16T00:00:00.000Z",
+      { past, feedback: [{ suggestionId: "v", candidateId: "c:13", decision: "accepted", rating: 4, at: "" }] },
+    );
+    expect(r.profile?.map((p) => p.key)).toEqual(["hits", "transfers", "chips", "style", "advice", "ratings"]);
+    expect(r.facts.find((f) => f.id === "pf:hits")).toMatchObject({ src: "Profile", text: "Points hits: 1 in 2 GWs. 4 points spent on extra transfers." });
+    const buy = r.cards.transfers.find((c) => c.id === "t:9>102")!;
+    expect(buy.evidence.find((e) => e.src === "Ownership")).toMatchObject({ text: "P102 is owned by 12.5% of FPL managers.", factId: "ow:102" });
+    // GW6 is the one case (GW5 has no week before it), cited on the rule-order top card.
+    expect(r.cases.map((c) => c.gw)).toEqual([6]);
+    expect(r.cards.transfers[0].evidence.at(-1)).toMatchObject({ src: "Your past", factId: "ep:6" });
+    expect(r.facts.map((f) => f.id)).toContain("ep:6");
+    expect(JSON.stringify(r)).not.toMatch(/123456|150000/); // the rank only gives a trend
+  });
+});
+
+describe("evaluateTransfer (chat's evaluate_transfer)", () => {
+  it("scores one named move exactly like its card, and says why a move can't be made", () => {
+    const kg = buildKg({ teams, players: [...squadRows, ...FREE], fixtures: ROUND, gameweeks, newsFacts: [NEWS] });
+    const st: AdvisorState = { gw: 7, bank: 0, freeTransfers: 1, chipsLeft: ["wildcard", "freehit", "bboost", "3xc"], squad: SQUAD };
+    const card = suggest(kg, st, "2026-10-16T00:00:00.000Z").cards.transfers.find((c) => c.id === "t:9>102")!;
+    const ctx = context(kg, st);
+    const r = evaluateTransfer(ctx, 9, 102);
+    expect("reason" in r ? r.reason : Math.round(r.gain * 100) / 100).toBe(card.score);
+    expect(evaluateTransfer(ctx, 9, 103)).toEqual({
+      reason: "Not enough money: P9 sells for £7.2m and you have £0.0m in the bank, but P103 costs £7.3m.",
+    });
+    expect(evaluateTransfer(ctx, 9, 101)).toEqual({ reason: "P101 would be a 4th player from one club." });
+    expect(evaluateTransfer(ctx, 9, 10)).toEqual({ reason: "P10 is already in your squad." });
+    expect(runTool(kg, { name: "evaluate_transfer", args: { outId: 9, inId: 102 }, state: st }).facts[0].id).toBe("tr:9>102");
+  });
+});
+
+describe("chat tools on the advisor fixture", () => {
+  const nameless = row(111, 3, 6, 60, 5, { team_id: null }); // no club: never a candidate
+  const kg = buildKg({ teams, players: [...squadRows, ...FREE, nameless], fixtures: ROUND, gameweeks, newsFacts: [NEWS] });
+  const st = (over: Partial<AdvisorState> = {}): AdvisorState => ({
+    gw: 7,
+    bank: 0,
+    freeTransfers: 1,
+    chipsLeft: ["wildcard", "freehit", "bboost", "3xc"],
+    squad: SQUAD,
+    ...over,
+  });
+
+  it("explains every refusal in plain words", () => {
+    const ctx = context(kg, st());
+    expect(evaluateTransfer(ctx, 999, 102)).toEqual({ reason: "That player is not in your squad." });
+    expect(evaluateTransfer(ctx, 9, 99_999)).toEqual({ reason: "That player is not in FPL's data." });
+    expect(evaluateTransfer(ctx, 9, 108)).toEqual({ reason: "P108 plays a different position from P9." });
+    expect(evaluateTransfer(ctx, 9, 106)).toEqual({ reason: "P106 is doubtful or out, so the advisor doesn't suggest buying now." });
+    expect(evaluateTransfer(ctx, 9, 111)).toEqual({ reason: "The advisor has no price or club for that player." });
+  });
+
+  it("writes a bench sale with a hit the way the gain is worked out", () => {
+    const r = runTool(kg, { name: "evaluate_transfer", args: { outId: 12, inId: 105 }, state: st({ bank: 2, freeTransfers: 0 }) });
+    expect(r).toMatchObject({ allowed: true, hit: 4 });
+    expect(r.facts[0].text).toMatch(/^P12 → P105: P105 [\d.]+ vs P12 [\d.]+ estimated points over the next 3 gameweeks; P12 is on the bench, so P105 would start instead of P\d+ \([\d.]+\), minus a 4-point hit, so [+-][\d.]+; £\d\.\dm left in the bank\.$/);
+    const refused = runTool(kg, { name: "evaluate_transfer", args: { outId: 9, inId: 103 }, state: st() });
+    expect(refused).toMatchObject({ allowed: false, facts: [{ id: "tr:9>103" }] });
+  });
+
+  it("weighs a chip now against later, and says when it can't be played", () => {
+    const bb = runTool(kg, { name: "evaluate_chip", args: { chip: "bboost" }, state: st() });
+    expect(bb.facts[0].text).toMatch(/^Bench Boost now: [\d.]+ estimated points; best later: [\d.]+ estimated points in GW\d+\. The advisor would (play it now|hold it)\.$/);
+    const fh = runTool(kg, { name: "evaluate_chip", args: { chip: "freehit" }, state: st({ gw: 19 }) });
+    expect(fh.facts[0].text).toMatch(/players helped; best later: no later gameweek left in this half\. The advisor would (play it now|hold it) \(last chance this half\)\.$/);
+    const gone = runTool(kg, { name: "evaluate_chip", args: { chip: "wildcard" }, state: st({ chipsLeft: ["bboost"] }) });
+    expect(gone).toMatchObject({ available: false, facts: [{ id: "ch:wildcard" }] });
   });
 });

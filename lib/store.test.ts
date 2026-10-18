@@ -101,13 +101,13 @@ describe("store.exportJson", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("exports everything on this device except the AI key and the team id", async () => {
+  it("exports everything on this device except the AI key, the team id and the chat", async () => {
     const out = await store.exportJson();
-    const { pending, suggestions, feedback, chat } = SAVED;
+    const { pending, suggestions, feedback } = SAVED;
     expect(JSON.parse(out)).toEqual({
       version: 1,
       exportedAt: "2026-10-18T00:00:00.000Z",
-      data: { pending, suggestions, feedback, chat, goal: "rank" },
+      data: { pending, suggestions, feedback, goal: "rank" },
     });
     expect(out).not.toContain("test-key-not-real");
     expect(out).not.toContain("1234567");

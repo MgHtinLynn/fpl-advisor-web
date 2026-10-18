@@ -31,7 +31,15 @@ export function aiErrorText(err: unknown) {
   return "Gemini is unavailable";
 }
 
-export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+/** A tool call as Gemini sends it. Gemini 3 adds a thought signature (`extra_content`) that must go back unchanged. */
+export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
+/** The assistant message exactly as received: echo it back whole, or the next turn after a tool call fails with 400. */
+export type AssistantMessage = { role: "assistant"; content?: string | null; tool_calls?: ToolCall[] };
+export type ChatMessage =
+  | { role: "system" | "user"; content: string }
+  | AssistantMessage
+  | { role: "tool"; tool_call_id: string; content: string };
+export type ToolSpec = { type: "function"; function: { name: string; description: string; parameters: object } };
 
 async function call(
   key: string,
@@ -61,28 +69,27 @@ async function call(
   });
 }
 
-/** One non-streaming chat call; returns the first choice's text ("" when missing, so the caller's check fails). */
-export async function chatCompletion({
-  conn,
-  messages,
-  responseFormat,
-  maxTokens,
-  signal,
-  timeoutMs,
-}: {
+type TurnOptions = {
   conn: AiConnection;
   messages: ChatMessage[];
+  tools?: ToolSpec[];
   responseFormat?: object;
   maxTokens?: number;
   signal?: AbortSignal;
   timeoutMs?: number;
-}): Promise<string> {
-  const body = JSON.stringify({ model: conn.model, messages, response_format: responseFormat, max_tokens: maxTokens });
+};
+
+/** One non-streaming chat call; returns the first choice's message as sent (an empty one when missing). */
+export async function chatTurn({ conn, messages, tools, responseFormat, maxTokens, signal, timeoutMs }: TurnOptions) {
+  const body = JSON.stringify({ model: conn.model, messages, tools, response_format: responseFormat, max_tokens: maxTokens });
   const data = (await call(conn.key, "/chat/completions", { method: "POST", body }, signal, timeoutMs)) as {
-    choices?: { message?: { content?: string | null } }[];
+    choices?: { message?: AssistantMessage }[];
   };
-  return data.choices?.[0]?.message?.content ?? "";
+  return data.choices?.[0]?.message ?? { role: "assistant", content: "" };
 }
+
+/** One non-streaming chat call; returns the first choice's text ("" when missing, so the caller's check fails). */
+export const chatCompletion = async (opts: Omit<TurnOptions, "tools">) => (await chatTurn(opts)).content ?? "";
 
 /** Chat-capable Flash model ids for this key, without the "models/" prefix. */
 export async function listModels(key: string): Promise<string[]> {

@@ -7,6 +7,7 @@ import type {
   ChipSuggestion,
   Evidence,
   Fact,
+  Feedback,
   Fixture,
   Pos,
   SuggestResponse,
@@ -28,18 +29,18 @@ import {
   type AdvisorPlayer,
   type AdvisorState,
 } from "./candidates";
-import { CHIP_RULES } from "./chips";
+import { CHIP_NAMES, CHIP_RULES } from "./chips";
 import { confidence, scoreMargin } from "./confidence";
+import { similarCases } from "./episodes";
+import { compileProfile, type PastIn } from "./profile";
+
+/** What the browser remembers (its FPL record and answers), for the cases and the profile. Absent = no memory, the
+ *  replay's --no-cases-profile run. */
+export type Memory = { past: PastIn[]; feedback: Feedback[] };
 
 type Shown = Pick<AdvisorPlayer, "id" | "name" | "club" | "pos" | "price" | "epNext" | "minutes" | "chance" | "status" | "statusLabel">;
 
 const POS_NAME: Record<Pos, string> = { GK: "Goalkeeper", DEF: "Defender", MID: "Midfielder", FWD: "Forward" };
-const CHIP_NAME: Record<ChipName, string> = {
-  wildcard: "Wildcard",
-  freehit: "Free Hit",
-  bboost: "Bench Boost",
-  "3xc": "Triple Captain",
-};
 const CHIP_SRC: Record<ChipName, string> = { wildcard: "Squad", freehit: "Blanks", bboost: "Bench", "3xc": "Captain" };
 const RULES = {
   "rule:sell-on":
@@ -51,6 +52,9 @@ const RULES = {
 };
 const EST_META = `FPL ep_next (its chance of playing counts for next gameweek only), shrunk toward the position average for players with few minutes, × fixture difficulty${RELATIVE_FDR ? " relative to the club's last 4 matches" : ""} (our estimate)`;
 const RA_META = "FPL gameweek points · last 8 finished gameweeks";
+const OW_META = "FPL selected by percent · hourly collector";
+const PF_META = "Compiled from your FPL record and your answers on this device";
+const EP_META = "Your FPL record · the past gameweeks most like this one (episodic memory)";
 const FX_META = "Knowledge graph · player → team → fixtures";
 
 const money = (n: number) => `£${n.toFixed(1)}m`;
@@ -74,14 +78,15 @@ const top2 = (scores: number[]) => {
 };
 const byScore = (a: { score?: number }, b: { score?: number }) => (b.score ?? 0) - (a.score ?? 0);
 
-export function suggest(kg: Kg, state: AdvisorState, createdAt: string): SuggestResponse {
+export function suggest(kg: Kg, state: AdvisorState, createdAt: string, memory?: Memory): SuggestResponse {
   const ctx = context(kg, state);
   const { gw, freeTransfers: ft, pendingChip } = state;
   // Like lib/advisor/state freeTransfers(): a Wildcard or Free Hit week's transfers are free and keep the FTs.
   const freeWeek = pendingChip === "wildcard" || pendingChip === "freehit";
   const ftRoll = Math.min(ft + 1, 5);
 
-  // Facts are registered as cards cite them, so `facts` holds exactly what the cards (and the LLM) may cite.
+  // Facts are registered as cards cite them, plus the profile and past cases, so `facts` holds exactly what the cards
+  // (and the LLM) may cite.
   const facts = new Map<string, Fact>();
   const add = (id: string, src: string, text: string, meta: string) => {
     if (!facts.has(id)) facts.set(id, { id, src, text, meta });
@@ -121,6 +126,13 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
     if (!r) return [];
     const text = `${p.name} played ${r.apps} of the last ${plural(r.n_gws, "gameweek")} (${r.full_apps} for 60+ min).`;
     return [ev(src, text, RA_META, add(r.fact, "FPL", text, RA_META))];
+  };
+  // Ownership is what the manager's goal weighs: "rank" favours widely owned picks, "rival" a differential.
+  const owned = (p: Shown) => {
+    const pct = kg.players.get(p.id)?.selected_pct;
+    if (pct == null) return [];
+    const text = `${p.name} is owned by ${pct}% of FPL managers.`;
+    return [ev("Ownership", text, OW_META, add(`ow:${p.id}`, "FPL", text, OW_META))];
   };
   // FPL's ep_next for a player with few minutes rests on a small sample; say what the estimate used instead (only when it was lowered).
   const sample = (p: Shown) => {
@@ -201,6 +213,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
         ),
         ...sample(buy),
         ...games(buy, "Games"),
+        ...owned(buy),
         ev("Availability", `${out.name}: ${statusText(out)}.`, "FPL status", player(out)),
         ...news(out),
         ...games(out, "Games (sold)"),
@@ -223,7 +236,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
           c.hit
             ? "You have no free transfers, so this move costs 4 points."
             : freeWeek
-              ? `Free in your ${CHIP_NAME[pendingChip]} week, so you keep your ${plural(ft, "free transfer")}.`
+              ? `Free in your ${CHIP_NAMES[pendingChip]} week, so you keep your ${plural(ft, "free transfer")}.`
               : ft === 1
                 ? "Uses your free transfer."
                 : `Uses 1 of your ${ft} free transfers.`,
@@ -319,6 +332,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
         ),
         ...sample(p),
         ...games(p, "Games"),
+        ...owned(p),
         ev(
           "Fixtures",
           `${p.name}: ${fmtSlot(slot)}.${slot.length > 1 ? " Two matches this gameweek." : ""}`,
@@ -339,7 +353,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
   const note = [gw >= 16 && gw <= 19 ? "First-half chips expire at the Gameweek 19 deadline." : "", doubleText].filter(Boolean).join(" ");
 
   const chipCards: ChipSuggestion[] = candidates.map(({ chip, play, lastChance, now, later }) => {
-    const name = CHIP_NAME[chip];
+    const name = CHIP_NAMES[chip];
     // Bench Boost and Triple Captain score points from the players listed; Free Hit and Wildcard list problems.
     const scoring = chip === "bboost" || chip === "3xc";
     const unit = (v: number) =>
@@ -403,12 +417,22 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string): Suggest
     };
   });
 
+  // The profile is for the AI's reasons only (it never changes the rule order); its items are facts it may cite.
+  const profile = memory ? compileProfile(memory.past, memory.feedback) : null;
+  for (const p of profile ?? []) add(`pf:${p.key}`, "Profile", `${p.label}: ${p.value}. ${p.note}`, PF_META);
+  // The nearest past gameweeks, for the AI; the rule-order top card shows the nearest one.
+  const cases = memory ? similarCases(memory.past, state) : [];
+  for (const c of cases) add(`ep:${c.gw}`, "Your past", c.summary, EP_META);
+  if (cases[0] && ranked[0]) {
+    ranked[0].evidence.push(ev("Your past", `Most like this week: ${cases[0].summary}`, EP_META, `ep:${cases[0].gw}`));
+  }
+
   return {
     gw,
     createdAt,
     facts: [...facts.values()],
     cards: { transfers: ranked, captains: captainCards, chips: chipCards.sort(byScore) },
-    cases: [],
-    profile: null,
+    cases,
+    profile,
   };
 }

@@ -40,6 +40,9 @@ import {
   withRechecks,
   type Recheck,
 } from "@/lib/dashboard/suggestions";
+import type { ToolResult } from "@/lib/advisor/tools";
+import { ask as askAi } from "@/lib/llm/chat";
+import { AiKeyError, AiLimitError, aiErrorText } from "@/lib/llm/client";
 import { getAiConnection } from "@/lib/llm/connection";
 import { rankWithLlm, ruleOnly } from "@/lib/llm/rank";
 import { store, type StoreKey } from "@/lib/store";
@@ -70,6 +73,9 @@ type Ctx = {
 const read = <T,>(key: StoreKey) => store.get<T>(key).catch(() => undefined);
 const write = (key: StoreKey, value: unknown) => store.set(key, value).catch(() => {});
 
+/** A chat line's key. randomUUID exists only in secure contexts (not on http://192.168.x.x from a phone). */
+const lineId = () => crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
 const PULSE = "rounded-xl border bg-card motion-safe:animate-pulse";
 
 function CardSkeletons() {
@@ -96,10 +102,11 @@ export function Dashboard() {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<LoadError | null>(null);
   const [open, setOpen] = useState<string | null>(); // undefined = the first card's reasons open
-  const [ratings, setRatings] = useState<Record<string, number>>({});
   const [refused, setRefused] = useState<{ id: string; why: string } | null>(null); // a card's refused "Mark as made"
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
+  const [chatBusy, setChatBusy] = useState(false);
+  const chatAborter = useRef<AbortController | null>(null);
   const chatInput = useRef<HTMLInputElement>(null);
   const teamId = useRef(""); // sent only in the /api/manager/state body
   const lastResp = useRef<SuggestResponse | null>(null); // for re-ranking when the AI connection changes
@@ -190,13 +197,15 @@ export function Dashboard() {
       const id = await read<string>("teamId");
       if (!id) return router.replace("/");
       teamId.current = id;
-      const [stored, savedPending, fb, g, c] = await Promise.all([
+      const [stored, savedPending, fb, g, c, chat] = await Promise.all([
         read<Suggestion[]>("suggestions"),
         read<PendingMove[]>("pending"),
         read<Feedback[]>("feedback"),
         read<Goal>("goal"),
         getAiConnection().catch(() => null),
+        read<Message[]>("chat"),
       ]);
+      if (live()) setMessages(chat ?? []);
       let p = savedPending ?? [];
       let st = await fetchState(p);
       const current = currentMoves(p, st.gw);
@@ -225,6 +234,8 @@ export function Dashboard() {
 
   const onMount = useEffectEvent(() => void load());
   useEffect(() => onMount(), []);
+  // Leaving the page drops a chat answer still on its way (its save is skipped, so it can't overwrite a newer chat).
+  useEffect(() => () => chatAborter.current?.abort(), []);
 
   function changePending(next: PendingMove[]) {
     setPending(next);
@@ -284,7 +295,7 @@ export function Dashboard() {
     });
   }
 
-  function saveFeedback(card: SuggestionBase, decision: Decision, rating?: number) {
+  function saveFeedback(card: SuggestionBase, decision: Decision | undefined, rating?: number) {
     const next = upsertFeedback(
       feedback,
       { suggestionId: sugg!.id, candidateId: card.id, decision, rating, at: new Date().toISOString() },
@@ -298,17 +309,13 @@ export function Dashboard() {
   const isMade = (move?: PendingMove) => !!move && pending.some((m) => sameMove(m, move));
 
   function decide(card: SuggestionBase, d: Decision) {
-    saveFeedback(card, d, answer(card)?.rating ?? ratings[card.id]);
+    saveFeedback(card, d, answer(card)?.rating);
     const next = afterDecision(pending, card.move, d);
     if (next !== pending) changePending(next);
   }
 
-  // Feedback needs a decision, so a rating given first waits in memory and is saved with the decision.
-  function rate(card: SuggestionBase, n: number) {
-    const fb = answer(card);
-    if (fb) saveFeedback(card, fb.decision, n);
-    else setRatings((all) => ({ ...all, [card.id]: n }));
-  }
+  // A rating is saved on its own (a rating-only entry), so it survives a reload before Accept / Reject.
+  const rate = (card: SuggestionBase, n: number) => saveFeedback(card, answer(card)?.decision, n);
 
   /** Adds a move unless it repeats or clashes with a pending one, or the cap is reached, and returns why not. A tab
    *  left open past the deadline stamps it with the next gameweek, so the next load keeps it.
@@ -328,9 +335,53 @@ export function Dashboard() {
     setRefused(why ? { id: card.id, why } : null);
   }
 
+  /** Chat: the user's own AI answers from /api/tools (lib/llm/chat.ts). The lines stay on this device (the last 50),
+   *  and the tools get the squad state without past[]. `shown` is the user's line when it differs from `question`. */
+  async function sendChat(question: string, shown = question) {
+    if (!conn || !state || chatBusy) return;
+    const history = messages;
+    const asked: Message[] = [...history, { id: lineId(), who: "user", text: shown }];
+    // A tab left open past the deadline holds last gameweek's squad, which the tools refuse: reload it instead.
+    if (moveGw(state) !== state.gw) {
+      const note = "The deadline has passed, so your team is reloading. Ask again once it has loaded.";
+      setMessages([...asked, { id: lineId(), who: "agent", text: note }]);
+      void load();
+      return;
+    }
+    setMessages(asked);
+    setChatBusy(true);
+    chatAborter.current?.abort();
+    const ac = (chatAborter.current = new AbortController());
+    let reply: Message;
+    try {
+      const a = await askAi({
+        conn,
+        state,
+        history,
+        question,
+        signal: ac.signal,
+        // A player lookup needs no squad (so it works whatever gameweek the tab holds); the record never goes.
+        runTool: (name, args) =>
+          post<ToolResult>("/api/tools", { name, args, state: name === "get_player" ? undefined : { ...state, past: undefined } }),
+      });
+      reply = { id: lineId(), who: "agent", text: a.text || "No answer came back. Try again.", sources: a.sources };
+      if (a.choices) Object.assign(reply, { choices: a.choices, question });
+    } catch (e) {
+      if (ac.signal.aborted) return;
+      const hint = e instanceof AiKeyError ? " Reconnect it under Connect your AI." : e instanceof AiLimitError ? "" : " Try again in a moment.";
+      reply = { id: lineId(), who: "agent", text: `${aiErrorText(e)}.${hint}` };
+    }
+    if (ac.signal.aborted) return;
+    const next = [...asked, reply].slice(-50);
+    setMessages(next);
+    setChatBusy(false);
+    void save("chat", next);
+  }
+
   function ask(card: SuggestionBase) {
     setDraft(`About ${card.ask}: `);
-    chatInput.current?.focus();
+    // Without a key the chat input is disabled and can't take focus: send the user to the key field instead.
+    (conn ? chatInput.current : document.getElementById("ai-key"))?.focus();
   }
 
   const toggle = (card: SuggestionBase) => setOpen(openId === card.id ? null : card.id);
@@ -339,7 +390,7 @@ export function Dashboard() {
     return {
       open: openId === card.id,
       decision: fb?.decision,
-      rating: fb?.rating ?? ratings[card.id],
+      rating: fb?.rating,
       made: isMade(card.move),
       refused: refused?.id === card.id ? refused.why : undefined,
     };
@@ -416,17 +467,18 @@ export function Dashboard() {
             messages={messages}
             draft={draft}
             inputRef={chatInput}
+            connected={Boolean(conn)}
+            busy={chatBusy}
             onDraft={setDraft}
             onSend={() => {
               const text = draft.trim();
               if (!text) return;
               setDraft("");
-              setMessages((all) => [
-                ...all,
-                { who: "user", text },
-                { who: "agent", text: "Chat arrives in the next phase." },
-              ]);
+              void sendChat(text);
             }}
+            onChoose={(c, asked) =>
+              void sendChat(`${asked.question ?? ""} (I mean ${c.name}, ${c.club} ${c.pos}, FPL id ${c.id})`.trim(), `${c.name} (${c.club})`)
+            }
           />
         </div>
       </div>

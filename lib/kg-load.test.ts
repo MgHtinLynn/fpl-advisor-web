@@ -115,7 +115,10 @@ describe("loadKg", () => {
     expect(params).toEqual({
       collector_runs: { select: "ran_at", ok: "eq.true", order: "ran_at.desc", limit: "1" },
       teams: { select: "id,short_name" },
-      players: { select: "id,web_name,team_id,position,now_cost,status,news,chance_next,ep_next,cost_change_start,minutes" },
+      players: {
+        select:
+          "id,web_name,first_name,second_name,team_id,position,now_cost,status,news,chance_next,ep_next,cost_change_start,minutes,selected_pct",
+      },
       fixtures: { select: "id,gw,home_id,away_id,home_difficulty,away_difficulty,kickoff" },
       gameweeks: { select: "id,deadline,is_next,finished" },
       news_facts: { select: "id,player_id,source_text,kind,expected_return,method", order: "id.desc", limit: "1000" },

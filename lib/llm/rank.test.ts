@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { similarCases } from "../advisor/episodes";
+import { compileProfile } from "../advisor/profile";
 import type {
   AiConnection,
   CaptainSuggestion,
@@ -87,9 +89,16 @@ const state: ManagerState = {
     },
   ],
   // The overall rank leads back to the team through FPL's public league tables, so it must never be sent.
-  past: [{ gw: 6, points: 61, overallRank: 123_456, bank: 1.5, transfers: [], hit: 0, captainId: 401, captain: "Haaland", chip: null }],
+  past: [
+    { gw: 4, points: 50, overallRank: 101_234, bank: 0.5, transfers: [], hit: 0, captainId: null, captain: null, chip: null },
+    { gw: 5, points: 44, overallRank: 112_345, bank: 1, transfers: [], hit: 0, captainId: null, captain: null, chip: null },
+    { gw: 6, points: 61, overallRank: 123_456, bank: 1.5, transfers: [], hit: 0, captainId: 401, captain: "Haaland", chip: null },
+  ],
   pendingApplied: 0,
 };
+// Real memory from that record, so the no-team-id / no-rank checks below also cover what the cases and profile carry.
+resp.cases = similarCases(state.past, state);
+resp.profile = compileProfile(state.past, []);
 
 const valid = {
   transfers: [
@@ -360,7 +369,8 @@ describe("rankWithLlm", () => {
     expect(body).toContain("E. Player");
     expect(body).not.toContain("teamId");
     expect(body).not.toContain(conn.key);
-    expect(body).not.toMatch(/overallRank|123456/);
+    expect(body).not.toMatch(/overallRank|123456|101234|112345/);
+    expect(body).toMatch(/rank (rising|falling|flat)/); // the cases went out, as a direction only
   });
 });
 

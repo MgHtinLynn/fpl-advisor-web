@@ -7,7 +7,8 @@ type Fixture = Pick<Row<"fixtures">, "id" | "gw" | "home_id" | "away_id" | "home
 type NewsFact = Pick<Row<"news_facts">, "id" | "player_id" | "source_text" | "kind" | "expected_return" | "method">;
 export type KgPlayer = Pick<
   Row<"players">,
-  "id" | "web_name" | "team_id" | "position" | "now_cost" | "status" | "news" | "chance_next" | "ep_next" | "cost_change_start" | "minutes"
+  "id" | "web_name" | "first_name" | "second_name" | "team_id" | "position" | "now_cost" | "status" | "news" | "chance_next"
+  | "ep_next" | "cost_change_start" | "minutes" | "selected_pct"
 >;
 
 export type KgRows = {

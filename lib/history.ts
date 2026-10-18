@@ -1,7 +1,7 @@
 // History (pure): the season from the manager's FPL record, the decision log from this device, and what each
 // move or suggestion scored afterwards (PLAN §5 History).
 import type { Decision, Feedback, PastGw, Suggestion } from "./contracts";
-import { cardsOf, chipPick, CHIP_NAMES, type Card } from "./dashboard/suggestions";
+import { cardsOf, chipPick, type Card } from "./dashboard/suggestions";
 
 /** gw → player id → FPL points. A gameweek is present only once its stats are loaded. */
 export type Points = Map<number, Map<number, number>>;
@@ -91,7 +91,9 @@ export function decisionRows(all: Suggestion[], feedback: Feedback[], past: Past
     const versions = all.filter((s) => s.gw === gw);
     const ids = new Set(versions.map((s) => s.id));
     const fb = feedback.filter((f) => ids.has(f.suggestionId));
-    const keep = new Set([...cardsOf(versions.at(-1)!).map((c) => c.id), ...fb.map((f) => f.candidateId)]);
+    // Only answered cards come back from superseded versions: a rating alone is not a decision.
+    const decided = fb.filter((f) => f.decision);
+    const keep = new Set([...cardsOf(versions.at(-1)!).map((c) => c.id), ...decided.map((f) => f.candidateId)]);
 
     const newest = new Map<string, { card: Card; rank?: number }>();
     const rechecked = new Set<string>();
@@ -112,7 +114,7 @@ export function decisionRows(all: Suggestion[], feedback: Feedback[], past: Past
         gw,
         rank,
         confidence: `${card.confidence.label} ${card.confidence.value.toFixed(2)}`,
-        decision: fb.findLast((f) => f.candidateId === id)?.decision ?? ("ignored" as const),
+        decision: decided.findLast((f) => f.candidateId === id)?.decision ?? ("ignored" as const),
         rechecked: rechecked.has(id),
       };
       const outcome = (moves: Move[], hit: number, span: number) =>
@@ -211,25 +213,4 @@ export function summarize(entries: Entry[], season: SeasonRow[] | null) {
     accepted,
     rejected: { ...rejected, note: rejectedNote },
   };
-}
-
-/** Facts read straight from the FPL record. */
-export function profileFacts(past: PastGw[]) {
-  const hits = past.filter((p) => p.hit > 0);
-  const spent = hits.reduce((t, p) => t + p.hit, 0);
-  const moves = past.reduce((t, p) => t + p.transfers.length, 0);
-  const chips = past.filter((p) => p.chip).map((p) => `${CHIP_NAMES[p.chip!]} GW${p.gw}`);
-  return [
-    {
-      label: "Points hits",
-      value: `${hits.length} in ${plural(past.length, "GW")}`,
-      note: spent ? `${spent} points spent on extra transfers.` : "You haven't paid for an extra transfer yet.",
-    },
-    {
-      label: "Transfers",
-      value: `${moves} in ${plural(past.length, "GW")}`,
-      note: "Made in the FPL app, Wildcard and Free Hit weeks included.",
-    },
-    { label: "Chips used", value: chips.length ? chips.join(", ") : "None", note: "From your FPL history." },
-  ];
 }
