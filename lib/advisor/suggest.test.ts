@@ -285,18 +285,19 @@ describe("transfers", () => {
     expect(card.evidence.find((e) => e.src === "Availability")?.text).toBe("P14: 25% chance of playing.");
   });
 
-  it("keeps the free transfers in a Wildcard or Free Hit week: the move is free and next week has one more", () => {
+  it("keeps the free transfers in a Wildcard or Free Hit week: the move is free and next week has the same count", () => {
     const wc = run({ pendingChip: "wildcard", chipsLeft: ["freehit", "bboost", "3xc"] }).cards.transfers.find((c) => c.id === "t:9>102")!;
-    expect(wc).toMatchObject({ hit: 0, ftAfter: 2 });
+    expect(wc).toMatchObject({ hit: 0, ftAfter: 1 });
     expect(wc.evidence.find((e) => e.src === "FPL rules")?.text).toBe("Free in your Wildcard week, so you keep your 1 free transfer.");
     const fh = run({ pendingChip: "freehit", chipsLeft: ["wildcard", "bboost", "3xc"], freeTransfers: 2 }).cards.transfers;
-    for (const c of fh) expect(c.ftAfter).toBe(3);
+    for (const c of fh) expect(c.ftAfter).toBe(2);
     expect(fh.find((c) => c.id === "t:9>102")?.evidence.find((e) => e.src === "FPL rules")?.text).toBe(
       "Free in your Free Hit week, so you keep your 2 free transfers.",
     );
-    // Still 5 at most: a Wildcard week with 5 banked carries 5, not 6.
+    // 5 banked stay 5, and saving loses none.
     const five = run({ pendingChip: "wildcard", chipsLeft: ["freehit", "bboost", "3xc"], freeTransfers: 5 }).cards.transfers;
     for (const c of five) expect(c.ftAfter).toBe(5);
+    expect(five.find((c) => c.id === "roll")).toMatchObject({ roll: { meta: "Make no change and carry 5 free transfers into Gameweek 8." } });
   });
 
   it("scores a bench sale against the weakest starter in his position, since bench points don't count", () => {

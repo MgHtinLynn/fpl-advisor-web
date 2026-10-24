@@ -82,9 +82,10 @@ const byScore = (a: { score?: number }, b: { score?: number }) => (b.score ?? 0)
 export function suggest(kg: Kg, state: AdvisorState, createdAt: string, memory?: Memory): SuggestResponse {
   const ctx = context(kg, state);
   const { gw, freeTransfers: ft, pendingChip } = state;
-  // Like lib/advisor/state freeTransfers(): a Wildcard or Free Hit week's transfers are free and keep the FTs.
+  // Like lib/advisor/state freeTransfers(): a Wildcard or Free Hit week's transfers are free and the FTs stay as they
+  // are (no +1), so next gameweek's count is the same whatever is done.
   const freeWeek = pendingChip === "wildcard" || pendingChip === "freehit";
-  const ftRoll = Math.min(ft + 1, 5);
+  const ftRoll = freeWeek ? ft : Math.min(ft + 1, 5);
 
   // Facts are registered as cards cite them, plus the profile and past cases, so `facts` holds exactly what the cards
   // (and the LLM) may cite.
@@ -273,7 +274,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string, memory?:
     roll: {
       name: "Save the transfer",
       meta:
-        ft >= 5
+        ft >= 5 && !freeWeek
           ? "Make no change. You already hold the maximum of 5 free transfers, so one is lost."
           : `Make no change and carry ${plural(ftRoll, "free transfer")} into Gameweek ${gw + 1}.`,
     },

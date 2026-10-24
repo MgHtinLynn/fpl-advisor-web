@@ -41,15 +41,16 @@ export function freeTransfers(
   history: { current: Pick<FplHistory["current"][number], "event" | "event_transfers">[]; chips: FplHistory["chips"] },
   gw: number,
 ): number {
-  // ponytail: approximation of FPL's rule (unlimited before the first deadline, 1 after it, +1 a week, max 5,
-  // kept in Wildcard/Free Hit weeks). One-off top-ups (like 2025/26's AFCON 5 FT) are ignored; add them as
-  // exceptions here if FPL announces one.
+  // ponytail: approximation of FPL's rule (unlimited before the first deadline, 1 after it, +1 a week, max 5; a
+  // Wildcard or Free Hit week leaves them as they were, with no +1). Checked against FPL's hits: 554 of 554
+  // gameweeks of 90 top managers matched on 24 Oct 2026 (with the +1 it was 536). One-off top-ups (like 2025/26's
+  // AFCON 5 FT) are ignored; add them as exceptions here if FPL announces one.
   const played = history.current.filter((h) => h.event < gw).sort((a, b) => a.event - b.event);
   let ft = 1;
   for (const h of played.slice(1)) {
     const chip = history.chips.find((c) => c.event === h.event)?.name;
-    if (chip !== "wildcard" && chip !== "freehit") ft = Math.max(0, ft - h.event_transfers);
-    ft = Math.min(5, ft + 1);
+    if (chip === "wildcard" || chip === "freehit") continue;
+    ft = Math.min(5, Math.max(0, ft - h.event_transfers) + 1);
   }
   return ft;
 }

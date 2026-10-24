@@ -118,23 +118,31 @@ describe("free transfers", () => {
     expect(freeTransfers(rolled, 7)).toBe(5);
   });
 
-  it("drops to 0 (then +1) in a hit week and keeps the bank in a Wildcard week", () => {
+  it("drops to 0 (then +1) in a hit week and leaves the bank as it was (no +1) in a Wildcard week", () => {
     expect(freeTransfers(hist([gwRow(1), gwRow(2), gwRow(3, 3, { event_transfers_cost: 4 })]), 4)).toBe(1);
-    expect(freeTransfers(hist([gwRow(1), gwRow(2), gwRow(3, 10)], [{ name: "wildcard", event: 3 }]), 4)).toBe(3);
+    expect(freeTransfers(hist([gwRow(1), gwRow(2), gwRow(3, 10)], [{ name: "wildcard", event: 3 }]), 4)).toBe(2);
   });
 
-  it("matches FPL team 1's real GW1–6 (BB 2, WC 3, FH 5, one transfer in GW6)", () => {
+  it("matches a real hit after a Wildcard: FPL charged 4 for 3 transfers in GW5, so GW5 had 2, not 3", () => {
+    // FPL manager 77017, 2026/27: WC 3, 1 transfer in GW4 (free), 3 in GW5 (−4).
+    const h = hist([gwRow(1), gwRow(2), gwRow(3), gwRow(4, 1), gwRow(5, 3, { event_transfers_cost: 4 })], [
+      { name: "wildcard", event: 3 },
+    ]);
+    expect(freeTransfers(h, 5)).toBe(2);
+  });
+
+  it("replays FPL team 1's real GW1–6 (BB 2, WC 3, FH 5, one transfer in GW6)", () => {
     const team1 = hist([gwRow(1), gwRow(2), gwRow(3), gwRow(4), gwRow(5), gwRow(6, 1)], [
       { name: "bboost", event: 2 },
       { name: "wildcard", event: 3 },
       { name: "freehit", event: 5 },
     ]);
-    expect(freeTransfers(team1, 7)).toBe(5);
+    expect(freeTransfers(team1, 7)).toBe(3); // 2 after GW2, kept in WC 3, 3 after GW4, kept in FH 5, 1 used + 1
   });
 
   it("keeps them in a Free Hit week, uses part of a bank, and ignores the first week's transfers, in any row order", () => {
     const cases: [FplHistory, number, number][] = [
-      [hist([gwRow(1), gwRow(2), gwRow(3, 6)], [{ name: "freehit", event: 3 }]), 4, 3],
+      [hist([gwRow(1), gwRow(2), gwRow(3, 6)], [{ name: "freehit", event: 3 }]), 4, 2],
       [hist([gwRow(1), gwRow(2), gwRow(3), gwRow(4, 2)]), 5, 2], // 3 banked, 2 used
       [hist([gwRow(5, 3), gwRow(6)]), 7, 2], // joined in GW5: his first week leaves 1, whatever he did before its deadline
     ];
