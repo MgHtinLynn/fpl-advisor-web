@@ -64,6 +64,11 @@ const row = (id: number, position: number, team_id: number, now_cost: number, ep
   transfers_out_event: null,
   cost_change_start: null,
   minutes: null,
+  form: null,
+  total_points: null,
+  penalties_order: null,
+  corners_order: null,
+  direct_freekicks_order: null,
   ...extra,
 });
 

@@ -13,7 +13,7 @@ import type {
   SuggestResponse,
   TransferSuggestion,
 } from "../contracts";
-import { availability, type Kg } from "../kg";
+import { availability, defence, setPieces, type Kg } from "../kg";
 import {
   avail,
   availOf,
@@ -51,8 +51,9 @@ const RULES = {
     "Each chip can be played once per half: Gameweeks 1–19 (Wildcard and Free Hit from Gameweek 2) and 20–38. A first-half chip not played by the Gameweek 19 deadline is lost.",
 };
 const EST_META = `FPL ep_next (its chance of playing counts for next gameweek only), shrunk toward the position average for players with few minutes, × fixture difficulty${RELATIVE_FDR ? " relative to the club's last 4 matches" : ""} (our estimate)`;
-const RA_META = "FPL gameweek points · last 8 finished gameweeks";
+const RA_META = "FPL gameweek stats (starts, points, xGC, defensive contributions) · last 8 finished gameweeks";
 const OW_META = "FPL selected by percent · hourly collector";
+const SP_META = "FPL set-piece order · hourly collector";
 const PF_META = "Compiled from your FPL record and your answers on this device";
 const EP_META = "Your FPL record · the past gameweeks most like this one (episodic memory)";
 const FX_META = "Knowledge graph · player → team → fixtures";
@@ -93,13 +94,17 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string, memory?:
     return id;
   };
   const rule = (id: keyof typeof RULES) => add(id, "FPL rules", RULES[id], "Game rules · bootstrap-static, checked 16 Oct 2026");
-  const player = (p: Shown) =>
-    add(
+  const player = (p: Shown) => {
+    const k = kg.players.get(p.id);
+    const season = k?.total_points == null ? "" : `${plural(k.total_points, "point")} this season; `;
+    const form = k?.form == null ? "" : `form ${k.form.toFixed(1)}; `;
+    return add(
       `pl:${p.id}`,
       "FPL",
-      `${p.name} (${p.club}, ${POS_NAME[p.pos]}): ${statusText(p)}; ${p.minutes == null ? "" : `${p.minutes} minutes played; `}expected points next gameweek ${p.epNext.toFixed(1)} (FPL); price ${money(p.price)}.`,
+      `${p.name} (${p.club}, ${POS_NAME[p.pos]}): ${statusText(p)}; ${p.minutes == null ? "" : `${p.minutes} minutes played; `}${season}${form}expected points next gameweek ${p.epNext.toFixed(1)} (FPL); price ${money(p.price)}.`,
       "FPL player data · hourly collector",
     );
+  };
   const news = (p: Shown) => {
     const nf = availability(kg, p.id)?.newsFact;
     if (!nf) return [];
@@ -124,8 +129,16 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string, memory?:
   const games = (p: Shown, src: string) => {
     const r = kg.recent.get(p.id);
     if (!r) return [];
-    const text = `${p.name} played ${r.apps} of the last ${plural(r.n_gws, "gameweek")} (${r.full_apps} for 60+ min).`;
+    const d = defence(kg, p.id);
+    const text = `${p.name} played ${r.apps} of the last ${plural(r.n_gws, "gameweek")} (${plural(r.starts, "start")}), ${plural(r.points, "point")}${d.length ? `; ${d.join(", ")}` : ""}.`;
     return [ev(src, text, RA_META, add(r.fact, "FPL", text, RA_META))];
+  };
+  // "Saka is first choice for penalties": points that ep_next spreads thin, so worth saying.
+  const setPiece = (p: Shown) => {
+    const sp = setPieces(kg, p.id);
+    if (!sp.length) return [];
+    const text = `${p.name} is first choice for ${sp.join(" and ")}.`;
+    return [ev("Set pieces", text, SP_META, add(`sp:${p.id}`, "FPL", text, SP_META))];
   };
   // Ownership is what the manager's goal weighs: "rank" favours widely owned picks, "rival" a differential.
   const owned = (p: Shown) => {
@@ -214,6 +227,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string, memory?:
         ...sample(buy),
         ...games(buy, "Games"),
         ...owned(buy),
+        ...setPiece(buy),
         ev("Availability", `${out.name}: ${statusText(out)}.`, "FPL status", player(out)),
         ...news(out),
         ...games(out, "Games (sold)"),
@@ -333,6 +347,7 @@ export function suggest(kg: Kg, state: AdvisorState, createdAt: string, memory?:
         ...sample(p),
         ...games(p, "Games"),
         ...owned(p),
+        ...setPiece(p),
         ev(
           "Fixtures",
           `${p.name}: ${fmtSlot(slot)}.${slot.length > 1 ? " Two matches this gameweek." : ""}`,

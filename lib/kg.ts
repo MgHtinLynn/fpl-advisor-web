@@ -8,7 +8,8 @@ type NewsFact = Pick<Row<"news_facts">, "id" | "player_id" | "source_text" | "ki
 export type KgPlayer = Pick<
   Row<"players">,
   "id" | "web_name" | "first_name" | "second_name" | "team_id" | "position" | "now_cost" | "status" | "news" | "chance_next"
-  | "ep_next" | "cost_change_start" | "minutes" | "selected_pct"
+  | "ep_next" | "cost_change_start" | "minutes" | "selected_pct" | "form" | "total_points" | "penalties_order"
+  | "corners_order" | "direct_freekicks_order"
 >;
 
 export type KgRows = {
@@ -86,6 +87,30 @@ export function availability(kg: Kg, playerId: number) {
     news: p.news,
     newsFact: nf ? { fact: `nf:${nf.id}`, ...nf } : null,
   };
+}
+
+const SET_PIECES = [
+  ["penalties_order", "penalties"],
+  ["corners_order", "corners"],
+  ["direct_freekicks_order", "direct free kicks"],
+] as const;
+
+/** The set pieces the player is FPL's first choice for: "penalties", "corners", "direct free kicks". */
+export function setPieces(kg: Kg, playerId: number) {
+  const p = kg.players.get(playerId);
+  return p ? SET_PIECES.filter(([col]) => p[col] === 1).map(([, name]) => name) : [];
+}
+
+/** Per 90 over the recent window, where FPL scores it: xGC for GK and DEF, defensive contributions for outfielders. */
+export function defence(kg: Kg, playerId: number) {
+  const pos = kg.players.get(playerId)?.position;
+  const r = kg.recent.get(playerId);
+  if (!r?.minutes) return [];
+  const per90 = (n: number) => ((n * 90) / r.minutes).toFixed(1);
+  return [
+    ...(pos === 1 || pos === 2 ? [`${per90(r.xgc)} xGC per 90`] : []),
+    ...(pos !== 1 ? [`${per90(r.def_contrib)} defensive contributions per 90`] : []),
+  ];
 }
 
 /** How many of `playerIds` play for `teamId` (FPL allows 3 per club). */

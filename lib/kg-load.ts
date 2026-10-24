@@ -43,7 +43,7 @@ export async function loadKg(): Promise<{ kg: Kg; ranAt: string }> {
     db
       .from("players")
       .select(
-        "id,web_name,first_name,second_name,team_id,position,now_cost,status,news,chance_next,ep_next,cost_change_start,minutes,selected_pct",
+        "id,web_name,first_name,second_name,team_id,position,now_cost,status,news,chance_next,ep_next,cost_change_start,minutes,selected_pct,form,total_points,penalties_order,corners_order,direct_freekicks_order",
       ),
     db.from("fixtures").select("id,gw,home_id,away_id,home_difficulty,away_difficulty,kickoff"),
     db.from("gameweeks").select("id,deadline,is_next,finished"),
@@ -52,7 +52,7 @@ export async function loadKg(): Promise<{ kg: Kg; ranAt: string }> {
       .select("id,player_id,source_text,kind,expected_return,method")
       .order("id", { ascending: false })
       .limit(1000),
-    db.from("player_recent_apps").select("player_id,n_gws,apps,full_apps,minutes,points"),
+    db.from("player_recent_apps").select("player_id,n_gws,apps,full_apps,minutes,points,starts,def_contrib,xgc"),
   ]);
   for (const r of [teams, players, fixtures, gameweeks, newsFacts, recentApps]) {
     if (r.error) throw new KgUnavailableError(r.error.message);

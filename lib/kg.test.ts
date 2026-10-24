@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Row } from "./database.types";
 import snapshot from "./fixtures/kg-snapshot.json";
-import { availability, buildKg, clubCount, nextFixtures, type KgRows } from "./kg";
+import { availability, buildKg, clubCount, defence, nextFixtures, setPieces, type KgRows } from "./kg";
 
 // Real export of 15 Oct 2026 (GW1–6 finished, GW7 next): all teams, fixtures and gameweeks, 58 players.
 // The real season has no blank or double yet, so those cases are synthetic edits of it.
@@ -132,8 +132,32 @@ describe("clubCount", () => {
 
 describe("recent appearances", () => {
   it("keys player_recent_apps by player with a citable fact, and is empty without the view", () => {
-    const row = { player_id: 9, n_gws: 8, apps: 6, full_apps: 4, minutes: 450, points: 20 };
+    const row = { player_id: 9, n_gws: 8, apps: 6, full_apps: 4, minutes: 450, points: 20, starts: 4, def_contrib: 0, xgc: 0 };
     expect(buildKg({ ...real, recentApps: [row] }).recent.get(9)).toEqual({ fact: "ra:9", ...row });
     expect(kg.recent.size).toBe(0);
+  });
+
+  it("gives xGC per 90 to GK and DEF and defensive contributions per 90 to outfielders, nothing without minutes", () => {
+    const apps = (player_id: number, minutes: number) => ({
+      player_id, n_gws: 8, apps: 6, full_apps: 4, minutes, points: 20, starts: 4, def_contrib: 45, xgc: 5,
+    });
+    const k = buildKg({ ...real, recentApps: [apps(1, 450), apps(6, 450), apps(27, 450), apps(18, 0)] });
+    expect(defence(k, 1)).toEqual(["1.0 xGC per 90"]); // Raya, GK
+    expect(defence(k, 6)).toEqual(["1.0 xGC per 90", "9.0 defensive contributions per 90"]); // Saliba, DEF
+    expect(defence(k, 27)).toEqual(["9.0 defensive contributions per 90"]); // G.Jesus, FWD
+    expect(defence(k, 18)).toEqual([]); // no minutes
+    expect(defence(kg, 6)).toEqual([]); // no recent row
+  });
+});
+
+describe("setPieces", () => {
+  it("lists only the set pieces a player is first choice for", () => {
+    const k = buildKg({
+      ...real,
+      players: real.players.map((p) => (p.id === 18 ? { ...p, penalties_order: 2, corners_order: 1, direct_freekicks_order: 1 } : p)),
+    });
+    expect(setPieces(k, 18)).toEqual(["corners", "direct free kicks"]);
+    expect(setPieces(k, 6)).toEqual([]);
+    expect(setPieces(k, 999_999)).toEqual([]);
   });
 });

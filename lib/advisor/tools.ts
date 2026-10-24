@@ -1,7 +1,7 @@
 // The chat's read-only tools (PLAN §6 /api/tools, ARCHITECTURE §3.6): one KG or advisor lookup per call, plain JSON
 // whose facts carry ids the answer cites. Pure; app/api/tools/route.ts does the I/O.
 import type { PlayerChoice } from "../contracts";
-import { availability, nextFixtures, type Kg, type KgPlayer } from "../kg";
+import { availability, defence, nextFixtures, setPieces, type Kg, type KgPlayer } from "../kg";
 import type { ToolRequest } from "../schemas/tools";
 import { chips, context, evaluateTransfer, POS } from "./candidates";
 import { CHIP_NAMES } from "./chips";
@@ -60,15 +60,25 @@ function playerFacts(kg: Kg, p: KgPlayer, gw: number): ToolResult {
   const facts: ToolResult["facts"] = [];
   const fact = (id: string, text: string) => facts.push({ id, text });
   const chance = p.chance_next == null ? "" : `, ${p.chance_next}% chance of playing next round`;
+  const season = p.total_points == null ? "" : `; ${p.total_points} points this season`;
+  const form = p.form == null ? "" : `, form ${p.form.toFixed(1)}`;
   fact(
     `pl:${p.id}`,
-    `${name} (${fullName(p)}, ${club}, ${pos}): ${STATUS[p.status ?? ""] ?? "status unknown"}${chance}; FPL expects ${(p.ep_next ?? 0).toFixed(1)} points next gameweek; price ${money(p.now_cost)}.`,
+    `${name} (${fullName(p)}, ${club}, ${pos}): ${STATUS[p.status ?? ""] ?? "status unknown"}${chance}${season}${form}; FPL expects ${(p.ep_next ?? 0).toFixed(1)} points next gameweek; price ${money(p.now_cost)}.`,
   );
   const nf = availability(kg, p.id)?.newsFact;
   if (nf) fact(nf.fact, `News: “${nf.source_text}”${nf.expected_return ? `, expected back ${nf.expected_return}` : ""}.`);
   const r = kg.recent.get(p.id);
-  if (r) fact(r.fact, `Played ${r.apps} of the last ${r.n_gws} gameweeks (${r.full_apps} for 60+ min), ${r.points} points.`);
+  const d = defence(kg, p.id);
+  if (r) {
+    fact(
+      r.fact,
+      `Played ${r.apps} of the last ${r.n_gws} gameweeks (${r.starts} starts), ${r.points} points${d.length ? `; ${d.join(", ")}` : ""}.`,
+    );
+  }
   if (p.selected_pct != null) fact(`ow:${p.id}`, `Owned by ${p.selected_pct}% of FPL managers.`);
+  const sp = setPieces(kg, p.id);
+  if (sp.length) fact(`sp:${p.id}`, `First choice for ${sp.join(" and ")}.`);
   for (const s of nextFixtures(kg, p.team_id ?? 0, gw, 5)) {
     if (s.blank) fact(s.fact, `GW${s.gw}: no match.`);
     for (const f of s.fixtures) {

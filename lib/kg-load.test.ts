@@ -36,7 +36,7 @@ beforeEach(() => {
     fixtures: snapshot.fixtures,
     gameweeks: snapshot.gameweeks,
     news_facts: [{ id: 7, player_id: 9, source_text: "Ankle injury - 75% chance of playing", kind: "ankle", expected_return: null, method: "rule" }],
-    player_recent_apps: [{ player_id: 9, n_gws: 8, apps: 6, full_apps: 4, minutes: 450, points: 20 }],
+    player_recent_apps: [{ player_id: 9, n_gws: 8, apps: 6, full_apps: 4, minutes: 450, points: 20, starts: 4, def_contrib: 0, xgc: 0 }],
   };
 });
 afterEach(() => {
@@ -117,12 +117,12 @@ describe("loadKg", () => {
       teams: { select: "id,short_name" },
       players: {
         select:
-          "id,web_name,first_name,second_name,team_id,position,now_cost,status,news,chance_next,ep_next,cost_change_start,minutes,selected_pct",
+          "id,web_name,first_name,second_name,team_id,position,now_cost,status,news,chance_next,ep_next,cost_change_start,minutes,selected_pct,form,total_points,penalties_order,corners_order,direct_freekicks_order",
       },
       fixtures: { select: "id,gw,home_id,away_id,home_difficulty,away_difficulty,kickoff" },
       gameweeks: { select: "id,deadline,is_next,finished" },
       news_facts: { select: "id,player_id,source_text,kind,expected_return,method", order: "id.desc", limit: "1000" },
-      player_recent_apps: { select: "player_id,n_gws,apps,full_apps,minutes,points" },
+      player_recent_apps: { select: "player_id,n_gws,apps,full_apps,minutes,points,starts,def_contrib,xgc" },
     });
   });
 

@@ -17,6 +17,11 @@ const player = (id: number, web: string, first: string, second: string, team: nu
   cost_change_start: 0,
   minutes: 500,
   selected_pct: owned,
+  form: null,
+  total_points: null,
+  penalties_order: null,
+  corners_order: null,
+  direct_freekicks_order: null,
 });
 
 const kg = buildKg({
@@ -56,7 +61,15 @@ const rich = buildKg({
     { id: 2, short_name: "MUN" },
   ],
   players: [
-    { ...player(7, "O'Reilly", "Nico", "O'Reilly", 2, 3), status: "i", chance_next: 0, news: "Knee injury - Expected back 31 Oct" },
+    {
+      ...player(7, "O'Reilly", "Nico", "O'Reilly", 2, 3),
+      status: "i",
+      chance_next: 0,
+      news: "Knee injury - Expected back 31 Oct",
+      total_points: 31,
+      form: 4.2,
+      penalties_order: 1,
+    },
     player(8, "Mac Allister", "Alexis", "Mac Allister", 1, 15),
     player(9, "Kadıoğlu", "Ferdi", "Kadıoğlu", 1, 2),
     player(10, "Twin", "A", "Twin", 1, 1),
@@ -68,7 +81,7 @@ const rich = buildKg({
   newsFacts: [
     { id: 5, player_id: 7, source_text: "Knee injury - Expected back 31 Oct", kind: "knee", expected_return: "2026-10-31", method: "rule" },
   ],
-  recentApps: [{ player_id: 7, n_gws: 6, apps: 5, full_apps: 4, minutes: 410, points: 22 }],
+  recentApps: [{ player_id: 7, n_gws: 6, apps: 5, full_apps: 4, minutes: 410, points: 22, starts: 4, def_contrib: 41, xgc: 0 }],
 });
 
 describe("findPlayers", () => {
@@ -105,13 +118,14 @@ describe("runTool get_player", () => {
     expect(runTool(kg, { name: "get_player", args: { name: "Zzz" } })).toMatchObject({ found: 0, facts: [] });
   });
 
-  it("cites news with its return date, recent games and an away fixture without a difficulty", () => {
+  it("cites season points and form, news with its return date, recent games, set pieces and an away fixture", () => {
     const r = runTool(rich, { name: "get_player", args: { name: "O'Reilly" } });
     expect(r.facts.map((f) => f.text)).toEqual([
-      "O'Reilly (Nico O'Reilly, MUN, MID): injured, 0% chance of playing next round; FPL expects 5.0 points next gameweek; price £8.0m.",
+      "O'Reilly (Nico O'Reilly, MUN, MID): injured, 0% chance of playing next round; 31 points this season, form 4.2; FPL expects 5.0 points next gameweek; price £8.0m.",
       "News: “Knee injury - Expected back 31 Oct”, expected back 2026-10-31.",
-      "Played 5 of the last 6 gameweeks (4 for 60+ min), 22 points.",
+      "Played 5 of the last 6 gameweeks (4 starts), 22 points; 9.0 defensive contributions per 90.",
       "Owned by 3% of FPL managers.",
+      "First choice for penalties.",
       "GW8: away at ARS, difficulty ?.",
     ]);
   });

@@ -1,4 +1,4 @@
-// Hand-written to match fpl-advisor/supabase/migrations 0001–0004 (supabase-js shape).
+// Hand-written to match fpl-advisor/supabase/migrations 0001–0007 (supabase-js shape).
 // ponytail: hand-written, swap for `supabase gen types typescript` output once the CLI is linked.
 // Rows must stay `type` aliases: supabase-js needs them to extend Record<string, unknown>.
 
@@ -53,6 +53,14 @@ export type Database = {
           cost_change_start: number | null;
           /** season minutes played */
           minutes: number | null;
+          /** FPL form: average points per match over the last 30 days */
+          form: number | null;
+          /** season points */
+          total_points: number | null;
+          /** set-piece order, 1 = first choice, null = not on the list */
+          penalties_order: number | null;
+          corners_order: number | null;
+          direct_freekicks_order: number | null;
         },
         [
           {
@@ -121,6 +129,10 @@ export type Database = {
         bonus: number | null;
         xg: number | null;
         xa: number | null;
+        starts: number | null;
+        defensive_contribution: number | null;
+        /** expected goals conceded */
+        xgc: number | null;
       }>;
       news_facts: Table<{
         id: number;
@@ -149,9 +161,19 @@ export type Database = {
       }>;
     };
     Views: {
-      /** Last 8 finished gameweeks per player (0004): apps = minutes > 0, full_apps = minutes ≥ 60. */
+      /** Last 8 finished gameweeks per player (0004, 0007): apps = minutes > 0, full_apps = minutes ≥ 60; the rest are sums. */
       player_recent_apps: {
-        Row: { player_id: number; n_gws: number; apps: number; full_apps: number; minutes: number; points: number };
+        Row: {
+          player_id: number;
+          n_gws: number;
+          apps: number;
+          full_apps: number;
+          minutes: number;
+          points: number;
+          starts: number;
+          def_contrib: number;
+          xgc: number;
+        };
         Relationships: [];
       };
     };

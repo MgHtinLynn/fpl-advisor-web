@@ -22,6 +22,11 @@ const player = (id: number, team_id: number, extra: Partial<KgPlayer>): KgPlayer
   cost_change_start: null,
   minutes: 400,
   selected_pct: null,
+  form: null,
+  total_points: null,
+  penalties_order: null,
+  corners_order: null,
+  direct_freekicks_order: null,
   ...extra,
 });
 const rows = (kind = "hamstring", expected_return = "2026-09-10"): KgRows => ({
@@ -29,7 +34,7 @@ const rows = (kind = "hamstring", expected_return = "2026-09-10"): KgRows => ({
     { id: 1, short_name: "AAA" },
     { id: 2, short_name: "BBB" },
   ],
-  players: [player(10, 2, { status: "i", chance_next: 0, ep_next: 0, news: HAMSTRING }), player(20, 1, {})],
+  players: [player(10, 2, { status: "i", chance_next: 0, ep_next: 0, news: HAMSTRING }), player(20, 1, { penalties_order: 1, corners_order: 1 })],
   fixtures: Array.from({ length: 10 }, (_, i) => ({
     id: i + 1,
     gw: i + 1,
@@ -42,8 +47,8 @@ const rows = (kind = "hamstring", expected_return = "2026-09-10"): KgRows => ({
   gameweeks: Array.from({ length: 10 }, (_, i) => ({ id: i + 1, deadline: deadline(i + 1), is_next: i === 4, finished: i < 4 })),
   newsFacts: [{ id: 7, player_id: 10, source_text: HAMSTRING, kind, expected_return, method: "rule" }],
   recentApps: [
-    { player_id: 10, n_gws: 4, apps: 4, full_apps: 4, minutes: 360, points: 24 },
-    { player_id: 20, n_gws: 4, apps: 3, full_apps: 2, minutes: 200, points: 9 },
+    { player_id: 10, n_gws: 4, apps: 4, full_apps: 4, minutes: 360, points: 24, starts: 4, def_contrib: 0, xgc: 0 },
+    { player_id: 20, n_gws: 4, apps: 3, full_apps: 2, minutes: 200, points: 9, starts: 2, def_contrib: 6, xgc: 0 },
   ],
 });
 const OUT: AdvisorPlayer = {
@@ -106,7 +111,7 @@ describe("est per slot", () => {
     const stale = rows();
     stale.players[0] = { ...stale.players[0], news: "" }; // P10's note was cleared after the fact was extracted
     expect(comeback(context(buildKg(stale), state), OUT)).toBeUndefined();
-    const negative = { ...rows(), recentApps: [{ player_id: 10, n_gws: 4, apps: 4, full_apps: 4, minutes: 360, points: -2 }] };
+    const negative = { ...rows(), recentApps: [{ player_id: 10, n_gws: 4, apps: 4, full_apps: 4, minutes: 360, points: -2, starts: 4, def_contrib: 0, xgc: 0 }] };
     expect(comeback(context(buildKg(negative), state), OUT)).toBeUndefined();
   });
 
@@ -118,8 +123,12 @@ describe("est per slot", () => {
       text: "Expected back 10 Sep (news) — misses GW5–6, counts from GW7 at about 4.7 a match.",
       factId: "nf:7",
     });
-    expect(line("Games")).toMatchObject({ text: "P20 played 3 of the last 4 gameweeks (2 for 60+ min).", factId: "ra:20" });
+    expect(line("Games")).toMatchObject({
+      text: "P20 played 3 of the last 4 gameweeks (2 starts), 9 points; 2.7 defensive contributions per 90.",
+      factId: "ra:20",
+    });
+    expect(line("Set pieces")).toMatchObject({ text: "P20 is first choice for penalties and corners.", factId: "sp:20" });
     expect(line("Games (sold)")?.factId).toBe("ra:10");
-    expect(r.facts.map((f) => f.id)).toEqual(expect.arrayContaining(["nf:7", "ra:10", "ra:20"]));
+    expect(r.facts.map((f) => f.id)).toEqual(expect.arrayContaining(["nf:7", "ra:10", "ra:20", "sp:20"]));
   });
 });
