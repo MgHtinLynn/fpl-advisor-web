@@ -17,7 +17,8 @@
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "test:gemini": "GEMINI_LIVE=1 node --env-file=.env --env-file=.env.gemini ./node_modules/vitest/vitest.mjs run lib/llm/gemini.live.test.ts"
+    "test:gemini": "GEMINI_LIVE=1 node --env-file=.env --env-file=.env.gemini ./node_modules/vitest/vitest.mjs run lib/llm/gemini.live.test.ts",
+    "replay": "REPLAY=1 node --env-file=.env --env-file=.env.gemini --env-file=.env.replay ./node_modules/vitest/vitest.mjs run lib/replay/run.live.test.ts"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "1.20.12",
